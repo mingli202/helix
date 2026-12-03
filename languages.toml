@@ -3741,7 +3741,7 @@ name = "asm"
 scope = "source.asm"
 file-types = ["asm", "s"]
 injection-regex = "asm"
-comment-token = ";"
+comment-token = "//"
 indent = { tab-width = 4, unit = "    " }
 
 [[grammar]]
