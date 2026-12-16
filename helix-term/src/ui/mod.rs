@@ -373,7 +373,6 @@ fn file_explorer_with_initial_cursor(
     let root1 = root.clone();
     let root2 = root.clone();
     let root3 = root.clone();
-    let root4 = root.clone();
 
     let picker = Picker::new(
         columns,
@@ -408,8 +407,8 @@ fn file_explorer_with_initial_cursor(
     .with_custom_key_cb_many(vec![
         (alt!('a'), explorer_new_file(root1)),
         (alt!('x'), explorer_delete_file(root2)),
-        (alt!('r'), explorer_rename(root3)),
-        (alt!('-'), explorer_directory_up(root4)),
+        (alt!('r'), explorer_rename()),
+        (alt!('-'), explorer_directory_up(root3)),
         (alt!('.'), explorer_focus_current()),
     ]);
 
@@ -547,7 +546,7 @@ fn explorer_new_file(root: PathBuf) -> PickerCustomKeyCb<(PathBuf, bool)> {
 /// handles the alt_r key for explorer
 /// renames the file under cursor
 /// then it refreshes the picker
-fn explorer_rename(root: PathBuf) -> PickerCustomKeyCb<(PathBuf, bool)> {
+fn explorer_rename() -> PickerCustomKeyCb<(PathBuf, bool)> {
     Box::new(move |cx, path, _action| {
         let path = match path {
             Some(p) => p,
@@ -562,7 +561,6 @@ fn explorer_rename(root: PathBuf) -> PickerCustomKeyCb<(PathBuf, bool)> {
             return;
         }
 
-        let root = root.clone();
         let (old_path, is_dir) = path.clone();
         let path_clone = old_path.clone();
 
@@ -605,17 +603,17 @@ fn explorer_rename(root: PathBuf) -> PickerCustomKeyCb<(PathBuf, bool)> {
                             return;
                         }
 
-                        let new_dir = canonicalize(new_path);
-                        let old_dir = canonicalize(&old_path);
-
                         // if renamed dir, refresh all docs under that dir
+                        let new_path = canonicalize(new_path);
+                        let old_path = canonicalize(&old_path);
+
                         if is_dir {
                             let moved = cx
                                 .editor
                                 .documents()
                                 .filter_map(|doc| {
-                                    let path = doc.path()?.strip_prefix(&old_dir).ok()?;
-                                    Some((doc.id(), new_dir.join(path)))
+                                    let path = doc.path()?.strip_prefix(&old_path).ok()?;
+                                    Some((doc.id(), new_path.join(path)))
                                 })
                                 .collect::<Vec<_>>();
 
@@ -624,12 +622,25 @@ fn explorer_rename(root: PathBuf) -> PickerCustomKeyCb<(PathBuf, bool)> {
                             }
                         }
 
-                        let root = root.clone();
+                        let new_path = new_path.to_path_buf();
+                        let parent = new_path
+                            .parent()
+                            .map(Path::to_path_buf)
+                            .unwrap_or(new_path.clone());
 
                         cx.jobs.callback(async move {
                             let call: Callback =
                                 Callback::EditorCompositor(Box::new(move |editor, compositor| {
-                                    if let Ok(picker) = file_explorer(root, editor) {
+                                    if let Ok(picker) = file_explorer_with_initial_cursor(
+                                        parent,
+                                        editor,
+                                        |_, directory_content| {
+                                            get_initial_cursor_position_of(
+                                                directory_content,
+                                                &new_path,
+                                            )
+                                        },
+                                    ) {
                                         compositor.replace_top_or_push(
                                             picker::ID,
                                             overlay::overlaid(picker),
@@ -740,7 +751,7 @@ fn explorer_delete_file(root: PathBuf) -> PickerCustomKeyCb<(PathBuf, bool)> {
 /// refreshes the picker
 fn explorer_directory_up(root: PathBuf) -> PickerCustomKeyCb<(PathBuf, bool)> {
     Box::new(move |cx, _path, _action| {
-        let root = match root.clone().parent() {
+        let parent = match root.clone().parent() {
             Some(r) => r.to_path_buf(),
             None => {
                 cx.editor.set_error("No more parent to go up");
@@ -750,7 +761,7 @@ fn explorer_directory_up(root: PathBuf) -> PickerCustomKeyCb<(PathBuf, bool)> {
 
         cx.jobs.callback(async move {
             let call: Callback = Callback::EditorCompositor(Box::new(move |editor, compositor| {
-                if let Ok(picker) = file_explorer(root, editor) {
+                if let Ok(picker) = file_explorer(parent, editor) {
                     compositor.replace_top_or_push(picker::ID, overlay::overlaid(picker));
                 }
             }));
