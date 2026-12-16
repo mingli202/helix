@@ -580,7 +580,7 @@ fn explorer_rename() -> PickerCustomKeyCb<(PathBuf, bool)> {
                         let new_path = Path::new(s);
 
                         if new_path.symlink_metadata().is_ok()
-                            && !same_file::is_same_file(&old_path, &new_path).unwrap_or(false)
+                            && !same_file::is_same_file(&old_path, new_path).unwrap_or(false)
                         {
                             cx.editor.set_error("new location already exist");
                             return;
@@ -622,7 +622,6 @@ fn explorer_rename() -> PickerCustomKeyCb<(PathBuf, bool)> {
                             }
                         }
 
-                        let new_path = new_path.to_path_buf();
                         let parent = new_path
                             .parent()
                             .map(Path::to_path_buf)
