@@ -18,8 +18,8 @@ mod text;
 mod text_decorations;
 
 use crate::compositor::Compositor;
-use crate::filter_picker_entry;
 use crate::job::{self, Callback};
+use crate::{alt, filter_picker_entry, ui};
 pub use completion::Completion;
 pub use editor::EditorView;
 use helix_stdx::rope;
@@ -355,7 +355,7 @@ pub fn file_explorer(root: PathBuf, editor: &Editor) -> Result<FileExplorer, std
         columns,
         0,
         directory_content,
-        (root, directory_style),
+        (root.clone(), directory_style),
         move |cx, (path, is_dir): &(PathBuf, bool), action| {
             if *is_dir {
                 let new_root = helix_stdx::path::normalize(path);
@@ -380,7 +380,54 @@ pub fn file_explorer(root: PathBuf, editor: &Editor) -> Result<FileExplorer, std
         },
     )
     .with_initial_cursor(initial_cursor)
-    .with_preview(|_editor, (path, _is_dir)| Some((path.as_path().into(), None)));
+    .with_preview(|_editor, (path, _is_dir)| Some((path.as_path().into(), None)))
+    .with_custom_key_cb_many(vec![(
+        alt!('a'),
+        Box::new(move |cx, _path, _action| {
+            let root = root.clone();
+
+            cx.jobs.callback(async move {
+                let call: Callback =
+                    Callback::EditorCompositor(Box::new(move |editor, compositor| {
+                        let prompt = Prompt::new(
+                            format!("new file in {}: ", root.display()).into(),
+                            None,
+                            ui::completers::none,
+                            move |cx, s, event| {
+                                if event != PromptEvent::Validate || s.is_empty() {
+                                    return;
+                                }
+
+                                let root = root.clone();
+
+                                let path = root.join(s);
+                                if let Err(e) = std::fs::File::create(path) {
+                                    cx.editor.set_error(format!("failed to create file: {}", e));
+                                    return;
+                                }
+
+                                cx.jobs.callback(async move {
+                                    let call: Callback = Callback::EditorCompositor(Box::new(
+                                        move |editor, compositor| {
+                                            if let Ok(picker) = file_explorer(root, editor) {
+                                                compositor.replace_or_push(
+                                                    picker::ID,
+                                                    overlay::overlaid(picker),
+                                                );
+                                            }
+                                        },
+                                    ));
+                                    Ok(call)
+                                });
+                            },
+                        );
+
+                        compositor.push(Box::new(prompt));
+                    }));
+                Ok(call)
+            });
+        }),
+    )]);
 
     Ok(picker)
 }
