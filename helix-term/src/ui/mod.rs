@@ -19,7 +19,7 @@ mod text_decorations;
 
 use crate::compositor::Compositor;
 use crate::job::{self, Callback};
-use crate::ui::picker::PickerCallback;
+use crate::ui::picker::PickerCustomKeyCb;
 use crate::{alt, filter_picker_entry, ui};
 pub use completion::Completion;
 pub use editor::EditorView;
@@ -476,7 +476,7 @@ fn get_child_if_single_dir(path: &Path) -> Option<PathBuf> {
 /// handles the alt_a key for explorer
 /// it creates a prompt to put a filename, and creates that file
 /// then it refreshes the picker
-fn explorer_handle_alt_a(root: PathBuf) -> PickerCallback<(PathBuf, bool)> {
+fn explorer_handle_alt_a(root: PathBuf) -> PickerCustomKeyCb<(PathBuf, bool)> {
     Box::new(move |cx, _path, _action| {
         let root = root.clone();
 
@@ -546,8 +546,16 @@ fn explorer_handle_alt_a(root: PathBuf) -> PickerCallback<(PathBuf, bool)> {
 /// handles the alt_a key for explorer
 /// renames the file under cursor
 /// then it refreshes the picker
-fn explorer_handle_alt_r(root: PathBuf) -> PickerCallback<(PathBuf, bool)> {
+fn explorer_handle_alt_r(root: PathBuf) -> PickerCustomKeyCb<(PathBuf, bool)> {
     Box::new(move |cx, path, _action| {
+        let path = match path {
+            Some(p) => p,
+            None => {
+                cx.editor.set_error("no path to rename");
+                return;
+            }
+        };
+
         if path.0.ends_with("..") {
             return;
         }
@@ -628,8 +636,16 @@ fn explorer_handle_alt_r(root: PathBuf) -> PickerCallback<(PathBuf, bool)> {
 
 /// alt-d deletes the current selected file
 /// and refreshes the picker
-fn explorer_handle_alt_d(root: PathBuf) -> PickerCallback<(PathBuf, bool)> {
-    Box::new(move |cx, path_to_delete, _action| {
+fn explorer_handle_alt_d(root: PathBuf) -> PickerCustomKeyCb<(PathBuf, bool)> {
+    Box::new(move |cx, path, _action| {
+        let path_to_delete = match path {
+            Some(p) => p,
+            None => {
+                cx.editor.set_error("no path to delete");
+                return;
+            }
+        };
+
         if path_to_delete.0.ends_with("..") {
             return;
         }
@@ -687,7 +703,7 @@ fn explorer_handle_alt_d(root: PathBuf) -> PickerCallback<(PathBuf, bool)> {
 /// handles explorer alt minus
 /// goes up a directory
 /// refreshes the picker
-fn explorer_handle_alt_minus(root: PathBuf) -> PickerCallback<(PathBuf, bool)> {
+fn explorer_handle_alt_minus(root: PathBuf) -> PickerCustomKeyCb<(PathBuf, bool)> {
     Box::new(move |cx, _path, _action| {
         let root = match root.clone().parent() {
             Some(r) => r.to_path_buf(),
@@ -711,7 +727,7 @@ fn explorer_handle_alt_minus(root: PathBuf) -> PickerCallback<(PathBuf, bool)> {
 /// handles explorer alt dot
 /// opens directory in current file location
 /// refreshes the picker
-fn explorer_handle_alt_dot() -> PickerCallback<(PathBuf, bool)> {
+fn explorer_handle_alt_dot() -> PickerCustomKeyCb<(PathBuf, bool)> {
     Box::new(move |cx, _path, _action| {
         let doc_dir = doc!(cx.editor)
             .path()
