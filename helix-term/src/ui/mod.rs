@@ -17,8 +17,8 @@ mod statusline;
 mod text;
 mod text_decorations;
 
-use crate::compositor::{Compositor, Context};
-use crate::job::{self, Callback, EditorCallback};
+use crate::compositor::Compositor;
+use crate::job::{self, Callback};
 use crate::ui::picker::PickerCallback;
 use crate::{alt, filter_picker_entry, ui};
 pub use completion::Completion;
@@ -371,6 +371,7 @@ fn file_explorer_with_initial_cursor(
 
     let root1 = root.clone();
     let root2 = root.clone();
+    let root3 = root.clone();
 
     let picker = Picker::new(
         columns,
@@ -403,8 +404,9 @@ fn file_explorer_with_initial_cursor(
     .with_initial_cursor(initial_cursor)
     .with_preview(|_editor, (path, _is_dir)| Some((path.as_path().into(), None)))
     .with_custom_key_cb_many(vec![
-        (alt!('a'), explorer_handle_alt_a(root1.clone())),
+        (alt!('a'), explorer_handle_alt_a(root1)),
         (alt!('d'), explorer_handle_alt_d(root2)),
+        (alt!('r'), explorer_handle_alt_r(root3)),
     ]);
 
     Ok(picker)
@@ -533,6 +535,79 @@ fn explorer_handle_alt_a(root: PathBuf) -> PickerCallback<(PathBuf, bool)> {
 
                     compositor.push(Box::new(prompt));
                 }));
+            Ok(call)
+        });
+    })
+}
+
+/// handles the alt_a key for explorer
+/// renames the file under cursor
+/// then it refreshes the picker
+fn explorer_handle_alt_r(root: PathBuf) -> PickerCallback<(PathBuf, bool)> {
+    Box::new(move |cx, path, _action| {
+        let root = root.clone();
+        let (path, _is_dir) = path.clone();
+        let path_clone = path.clone();
+
+        let path_as_string = match path_clone.into_string() {
+            Ok(s) => s,
+            Err(e) => {
+                cx.editor.set_error(format!(
+                    "could not convert path {} into string",
+                    e.display()
+                ));
+                return;
+            }
+        };
+
+        cx.jobs.callback(async move {
+            let call: Callback = Callback::EditorCompositor(Box::new(move |editor, compositor| {
+                let prompt = Prompt::new(
+                    "rename: ".into(),
+                    None,
+                    ui::completers::none,
+                    move |cx, s, event| {
+                        if event != PromptEvent::Validate || s.is_empty() {
+                            return;
+                        }
+
+                        let new_path = Path::new(s);
+
+                        if let Some(new_path_directory) = new_path.parent() {
+                            if !new_path_directory.is_dir() {
+                                if let Err(e) = std::fs::create_dir_all(new_path_directory) {
+                                    cx.editor.set_error(format!(
+                                        "failed to create parent directories: {}",
+                                        e
+                                    ));
+                                }
+                            }
+                        }
+
+                        if let Err(e) = cx.editor.move_path(&path, new_path) {
+                            cx.editor.set_error(format!("failed to move file: {}", e));
+                            return;
+                        }
+
+                        let root = root.clone();
+
+                        cx.jobs.callback(async move {
+                            let call: Callback =
+                                Callback::EditorCompositor(Box::new(move |editor, compositor| {
+                                    if let Ok(picker) = file_explorer(root, editor) {
+                                        compositor
+                                            .replace_or_push(picker::ID, overlay::overlaid(picker));
+                                    }
+                                }));
+                            Ok(call)
+                        });
+                    },
+                );
+
+                let prompt = prompt.with_line(path_as_string, editor);
+
+                compositor.push(Box::new(prompt));
+            }));
             Ok(call)
         });
     })
