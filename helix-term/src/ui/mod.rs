@@ -18,7 +18,7 @@ mod text;
 mod text_decorations;
 
 use crate::compositor::{Compositor, Context};
-use crate::job::{self, Callback};
+use crate::job::{self, Callback, EditorCallback};
 use crate::ui::picker::PickerCallback;
 use crate::{alt, filter_picker_entry, ui};
 pub use completion::Completion;
@@ -539,17 +539,56 @@ fn explorer_handle_alt_a(root: PathBuf) -> PickerCallback<(PathBuf, bool)> {
 }
 
 /// alt-d deletes the current selected file
+/// and refreshes the picker
 fn explorer_handle_alt_d(root: PathBuf) -> PickerCallback<(PathBuf, bool)> {
     Box::new(move |cx, path_to_delete, _action| {
         let root = root.clone();
+        let path_to_delete = path_to_delete.clone();
         cx.jobs.callback(async move {
-            let call: Callback = Callback::EditorCompositor(Box::new(move |editor, compositor| {
-                if let Ok(picker) = file_explorer(root, editor) {
-                    compositor.replace_or_push(picker::ID, overlay::overlaid(picker));
-                }
+            let call = Callback::EditorCompositor(Box::new(move |editor, compositor| {
+                let file_or_dirname = match path_to_delete.0.file_name() {
+                    Some(fname) => fname.display(),
+                    None => {
+                        editor.set_error(format!(
+                            "could not get filename of {}",
+                            path_to_delete.0.display()
+                        ));
+                        return;
+                    }
+                };
+
+                let prompt = Prompt::new(
+                    format!("delete {}? [y] ", file_or_dirname).into(),
+                    None,
+                    ui::completers::none,
+                    move |cx, s, event| {
+                        if event != PromptEvent::Validate || s.to_lowercase() != "y".to_string() {
+                            return;
+                        }
+
+                        if let Err(e) = cx.editor.delete_path(path_to_delete.0.as_path(), true) {
+                            cx.editor.set_error(format!("failed to delete file: {}", e));
+                            return;
+                        }
+
+                        let root = root.clone();
+                        cx.jobs.callback(async move {
+                            let call: Callback =
+                                Callback::EditorCompositor(Box::new(move |editor, compositor| {
+                                    if let Ok(picker) = file_explorer(root, editor) {
+                                        compositor
+                                            .replace_or_push(picker::ID, overlay::overlaid(picker));
+                                    }
+                                }));
+                            Ok(call)
+                        });
+                    },
+                );
+
+                compositor.push(Box::new(prompt));
             }));
             Ok(call)
-        });
+        })
     })
 }
 
