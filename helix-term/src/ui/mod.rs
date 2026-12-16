@@ -543,7 +543,7 @@ fn explorer_handle_alt_a(root: PathBuf) -> PickerCustomKeyCb<(PathBuf, bool)> {
     })
 }
 
-/// handles the alt_a key for explorer
+/// handles the alt_r key for explorer
 /// renames the file under cursor
 /// then it refreshes the picker
 fn explorer_handle_alt_r(root: PathBuf) -> PickerCustomKeyCb<(PathBuf, bool)> {
@@ -557,6 +557,7 @@ fn explorer_handle_alt_r(root: PathBuf) -> PickerCustomKeyCb<(PathBuf, bool)> {
         };
 
         if path.0.ends_with("..") {
+            cx.editor.set_error("cannot rename ..");
             return;
         }
 
@@ -564,16 +565,7 @@ fn explorer_handle_alt_r(root: PathBuf) -> PickerCustomKeyCb<(PathBuf, bool)> {
         let (path, _is_dir) = path.clone();
         let path_clone = path.clone();
 
-        let path_as_string = match path_clone.into_string() {
-            Ok(s) => s,
-            Err(e) => {
-                cx.editor.set_error(format!(
-                    "could not convert path {} into string",
-                    e.display()
-                ));
-                return;
-            }
-        };
+        let path_as_string = path_clone.to_string_lossy().into_owned();
 
         cx.jobs.callback(async move {
             let call: Callback = Callback::EditorCompositor(Box::new(move |editor, compositor| {
@@ -588,7 +580,9 @@ fn explorer_handle_alt_r(root: PathBuf) -> PickerCustomKeyCb<(PathBuf, bool)> {
 
                         let new_path = Path::new(s);
 
-                        if new_path.symlink_metadata().is_ok() {
+                        if new_path.symlink_metadata().is_ok()
+                            && !same_file::is_same_file(&path, &new_path).unwrap_or(false)
+                        {
                             cx.editor.set_error("new location already exist");
                             return;
                         }
@@ -600,8 +594,8 @@ fn explorer_handle_alt_r(root: PathBuf) -> PickerCustomKeyCb<(PathBuf, bool)> {
                                         "failed to create parent directories: {}",
                                         e
                                     ));
+                                    return;
                                 }
-                                return;
                             }
                         }
 
@@ -636,7 +630,7 @@ fn explorer_handle_alt_r(root: PathBuf) -> PickerCustomKeyCb<(PathBuf, bool)> {
     })
 }
 
-/// alt-d deletes the current selected file
+/// alt-x deletes the current selected file
 /// and refreshes the picker
 fn explorer_handle_alt_x(root: PathBuf) -> PickerCustomKeyCb<(PathBuf, bool)> {
     Box::new(move |cx, path, _action| {
@@ -649,6 +643,7 @@ fn explorer_handle_alt_x(root: PathBuf) -> PickerCustomKeyCb<(PathBuf, bool)> {
         };
 
         if path_to_delete.0.ends_with("..") {
+            cx.editor.set_error("cannot delete ..");
             return;
         }
 
@@ -672,7 +667,7 @@ fn explorer_handle_alt_x(root: PathBuf) -> PickerCustomKeyCb<(PathBuf, bool)> {
                     None,
                     ui::completers::none,
                     move |cx, s, event| {
-                        if event != PromptEvent::Validate || s.to_lowercase() != "y".to_string() {
+                        if event != PromptEvent::Validate || s.to_lowercase() != "y" {
                             return;
                         }
 
@@ -747,7 +742,7 @@ fn explorer_handle_alt_dot() -> PickerCustomKeyCb<(PathBuf, bool)> {
                     );
                     return;
                 }
-                cx.editor.set_error(
+                cx.editor.set_status(
                 "Current buffer has no parent, opening file explorer in current working directory",
             );
                 cwd
