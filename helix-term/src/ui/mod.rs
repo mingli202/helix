@@ -524,7 +524,7 @@ fn explorer_handle_alt_a(root: PathBuf) -> PickerCustomKeyCb<(PathBuf, bool)> {
                                                 )
                                             },
                                         ) {
-                                            compositor.replace_or_push(
+                                            compositor.replace_top_or_push(
                                                 picker::ID,
                                                 overlay::overlaid(picker),
                                             );
@@ -616,8 +616,10 @@ fn explorer_handle_alt_r(root: PathBuf) -> PickerCustomKeyCb<(PathBuf, bool)> {
                             let call: Callback =
                                 Callback::EditorCompositor(Box::new(move |editor, compositor| {
                                     if let Ok(picker) = file_explorer(root, editor) {
-                                        compositor
-                                            .replace_or_push(picker::ID, overlay::overlaid(picker));
+                                        compositor.replace_top_or_push(
+                                            picker::ID,
+                                            overlay::overlaid(picker),
+                                        );
                                     }
                                 }));
                             Ok(call)
@@ -684,8 +686,10 @@ fn explorer_handle_alt_x(root: PathBuf) -> PickerCustomKeyCb<(PathBuf, bool)> {
                             let call: Callback =
                                 Callback::EditorCompositor(Box::new(move |editor, compositor| {
                                     if let Ok(picker) = file_explorer(root, editor) {
-                                        compositor
-                                            .replace_or_push(picker::ID, overlay::overlaid(picker));
+                                        compositor.replace_top_or_push(
+                                            picker::ID,
+                                            overlay::overlaid(picker),
+                                        );
                                     }
                                 }));
                             Ok(call)
@@ -716,7 +720,7 @@ fn explorer_handle_alt_minus(root: PathBuf) -> PickerCustomKeyCb<(PathBuf, bool)
         cx.jobs.callback(async move {
             let call: Callback = Callback::EditorCompositor(Box::new(move |editor, compositor| {
                 if let Ok(picker) = file_explorer(root, editor) {
-                    compositor.replace_or_push(picker::ID, overlay::overlaid(picker));
+                    compositor.replace_top_or_push(picker::ID, overlay::overlaid(picker));
                 }
             }));
             Ok(call)
@@ -753,7 +757,7 @@ fn explorer_handle_alt_dot() -> PickerCustomKeyCb<(PathBuf, bool)> {
         cx.jobs.callback(async move {
             let call: Callback = Callback::EditorCompositor(Box::new(move |editor, compositor| {
                 if let Ok(picker) = file_explorer(path, editor) {
-                    compositor.replace_or_push(picker::ID, overlay::overlaid(picker));
+                    compositor.replace_top_or_push(picker::ID, overlay::overlaid(picker));
                 }
             }));
             Ok(call)
