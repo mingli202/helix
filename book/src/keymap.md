@@ -483,6 +483,19 @@ See the documentation page on [pickers](./pickers.md) for more info.
 | `Ctrl-t`                     | Toggle preview                                             |
 | `Escape`, `Ctrl-c`           | Close picker                                               |
 
+### File explorer
+
+Keys specific to the file explorer picker
+
+| Key     | Description                               |
+| -----   | -------------                             |
+| `Alt-a` | New file or directory if ends with '/'    |
+| `Alt-x` | Delete file or directory under cursor     |
+| `Alt-r` | Rename file under cursor.                 |
+| `Alt-.` | Focus the explorer on the current buffer. |
+| `Alt--` | Goes up a directory.                      |
+
+
 ## Prompt
 
 Keys to use within prompt, Remapping currently not supported.
