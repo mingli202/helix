@@ -17,7 +17,7 @@ mod statusline;
 mod text;
 mod text_decorations;
 
-use crate::compositor::Compositor;
+use crate::compositor::{Compositor, Context};
 use crate::job::{self, Callback};
 use crate::{alt, filter_picker_entry, ui};
 pub use completion::Completion;
@@ -326,19 +326,35 @@ pub fn file_picker(editor: &Editor, root: PathBuf) -> FilePicker {
 type FileExplorer = Picker<(PathBuf, bool), (PathBuf, Style)>;
 
 pub fn file_explorer(root: PathBuf, editor: &Editor) -> Result<FileExplorer, std::io::Error> {
+    file_explorer_with_initial_cursor(root, editor, |editor, directory_content| {
+        // Focus the current buffer's file, or the directory under `root` that contains it.
+        helix_view::current_ref!(editor)
+            .1
+            .path()
+            .map_or(0, |doc_path| {
+                get_initial_cursor_position_of(directory_content, doc_path)
+            })
+    })
+}
+
+/// returns the position of the given target
+fn get_initial_cursor_position_of(directory_content: &[(PathBuf, bool)], target: &Path) -> u32 {
+    directory_content
+        .iter()
+        .position(|(path, is_dir)| target == path || (*is_dir && target.starts_with(path)))
+        .unwrap_or(0) as u32
+}
+
+/// the file explorer with an initial cursor fn
+fn file_explorer_with_initial_cursor(
+    root: PathBuf,
+    editor: &Editor,
+    initial_cursor_fn: impl Fn(&Editor, &[(PathBuf, bool)]) -> u32,
+) -> Result<FileExplorer, std::io::Error> {
     let directory_style = editor.theme.get("ui.text.directory");
     let directory_content = directory_content(&root, editor)?;
 
-    // Focus the current buffer's file, or the directory under `root` that contains it.
-    let initial_cursor = helix_view::current_ref!(editor)
-        .1
-        .path()
-        .and_then(|doc_path| {
-            directory_content.iter().position(|(path, is_dir)| {
-                doc_path == path || (*is_dir && doc_path.starts_with(path))
-            })
-        })
-        .unwrap_or(0) as u32;
+    let initial_cursor = initial_cursor_fn(editor, &directory_content);
 
     let columns = [PickerColumn::new(
         "path",
@@ -383,50 +399,7 @@ pub fn file_explorer(root: PathBuf, editor: &Editor) -> Result<FileExplorer, std
     .with_preview(|_editor, (path, _is_dir)| Some((path.as_path().into(), None)))
     .with_custom_key_cb_many(vec![(
         alt!('a'),
-        Box::new(move |cx, _path, _action| {
-            let root = root.clone();
-
-            cx.jobs.callback(async move {
-                let call: Callback =
-                    Callback::EditorCompositor(Box::new(move |editor, compositor| {
-                        let prompt = Prompt::new(
-                            format!("new file in {}: ", root.display()).into(),
-                            None,
-                            ui::completers::none,
-                            move |cx, s, event| {
-                                if event != PromptEvent::Validate || s.is_empty() {
-                                    return;
-                                }
-
-                                let root = root.clone();
-
-                                let path = root.join(s);
-                                if let Err(e) = std::fs::File::create(path) {
-                                    cx.editor.set_error(format!("failed to create file: {}", e));
-                                    return;
-                                }
-
-                                cx.jobs.callback(async move {
-                                    let call: Callback = Callback::EditorCompositor(Box::new(
-                                        move |editor, compositor| {
-                                            if let Ok(picker) = file_explorer(root, editor) {
-                                                compositor.replace_or_push(
-                                                    picker::ID,
-                                                    overlay::overlaid(picker),
-                                                );
-                                            }
-                                        },
-                                    ));
-                                    Ok(call)
-                                });
-                            },
-                        );
-
-                        compositor.push(Box::new(prompt));
-                    }));
-                Ok(call)
-            });
-        }),
+        Box::new(move |cx, _path, _action| explorer_handle_alt_a(cx, root.clone())),
     )]);
 
     Ok(picker)
@@ -488,6 +461,50 @@ fn get_child_if_single_dir(path: &Path) -> Option<PathBuf> {
     } else {
         None
     }
+}
+
+/// handles the alt_a key for explorer
+/// it creates a prompt to put a filename, and creates that file
+/// then it refreshes the picker
+fn explorer_handle_alt_a(cx: &mut Context, root: PathBuf) {
+    let root = root.clone();
+
+    cx.jobs.callback(async move {
+        let call: Callback = Callback::EditorCompositor(Box::new(move |_editor, compositor| {
+            let prompt = Prompt::new(
+                format!("new file in {}: ", root.display()).into(),
+                None,
+                ui::completers::none,
+                move |cx, s, event| {
+                    if event != PromptEvent::Validate || s.is_empty() {
+                        return;
+                    }
+
+                    let root = root.clone();
+
+                    let path = root.join(s);
+                    if let Err(e) = std::fs::File::create(path) {
+                        cx.editor.set_error(format!("failed to create file: {}", e));
+                        return;
+                    }
+
+                    cx.jobs.callback(async move {
+                        let call: Callback =
+                            Callback::EditorCompositor(Box::new(move |editor, compositor| {
+                                if let Ok(picker) = file_explorer(root, editor) {
+                                    compositor
+                                        .replace_or_push(picker::ID, overlay::overlaid(picker));
+                                }
+                            }));
+                        Ok(call)
+                    });
+                },
+            );
+
+            compositor.push(Box::new(prompt));
+        }));
+        Ok(call)
+    });
 }
 
 pub mod completers {
