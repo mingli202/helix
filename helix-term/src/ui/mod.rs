@@ -483,6 +483,7 @@ fn explorer_handle_alt_a(cx: &mut Context, root: PathBuf) {
                     let root = root.clone();
 
                     let path = root.join(s);
+                    let new_path = path.clone();
                     if let Err(e) = std::fs::File::create(path) {
                         cx.editor.set_error(format!("failed to create file: {}", e));
                         return;
@@ -491,7 +492,16 @@ fn explorer_handle_alt_a(cx: &mut Context, root: PathBuf) {
                     cx.jobs.callback(async move {
                         let call: Callback =
                             Callback::EditorCompositor(Box::new(move |editor, compositor| {
-                                if let Ok(picker) = file_explorer(root, editor) {
+                                if let Ok(picker) = file_explorer_with_initial_cursor(
+                                    root,
+                                    editor,
+                                    |_, directory_content| {
+                                        get_initial_cursor_position_of(
+                                            directory_content,
+                                            new_path.as_path(),
+                                        )
+                                    },
+                                ) {
                                     compositor
                                         .replace_or_push(picker::ID, overlay::overlaid(picker));
                                 }
