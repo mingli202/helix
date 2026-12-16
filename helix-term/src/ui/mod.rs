@@ -18,10 +18,12 @@ mod text;
 mod text_decorations;
 
 use crate::compositor::Compositor;
-use crate::filter_picker_entry;
 use crate::job::{self, Callback};
+use crate::ui::picker::PickerCustomKeyCb;
+use crate::{alt, filter_picker_entry, ui};
 pub use completion::Completion;
 pub use editor::EditorView;
+use helix_stdx::path::canonicalize;
 use helix_stdx::rope;
 use helix_view::theme::Style;
 pub use markdown::Markdown;
@@ -326,8 +328,35 @@ pub fn file_picker(editor: &Editor, root: PathBuf) -> FilePicker {
 type FileExplorer = Picker<(PathBuf, bool), (PathBuf, Style)>;
 
 pub fn file_explorer(root: PathBuf, editor: &Editor) -> Result<FileExplorer, std::io::Error> {
+    file_explorer_with_initial_cursor(root, editor, |editor, directory_content| {
+        // Focus the current buffer's file, or the directory under `root` that contains it.
+        helix_view::current_ref!(editor)
+            .1
+            .path()
+            .map_or(0, |doc_path| {
+                get_initial_cursor_position_of(directory_content, doc_path)
+            })
+    })
+}
+
+/// returns the position of the given target
+fn get_initial_cursor_position_of(directory_content: &[(PathBuf, bool)], target: &Path) -> u32 {
+    directory_content
+        .iter()
+        .position(|(path, is_dir)| target == path || (*is_dir && target.starts_with(path)))
+        .unwrap_or(0) as u32
+}
+
+/// the file explorer with an initial cursor fn
+fn file_explorer_with_initial_cursor(
+    root: PathBuf,
+    editor: &Editor,
+    initial_cursor_fn: impl Fn(&Editor, &[(PathBuf, bool)]) -> u32,
+) -> Result<FileExplorer, std::io::Error> {
     let directory_style = editor.theme.get("ui.text.directory");
     let directory_content = directory_content(&root, editor)?;
+
+    let initial_cursor = initial_cursor_fn(editor, &directory_content);
 
     let columns = [PickerColumn::new(
         "path",
@@ -340,11 +369,16 @@ pub fn file_explorer(root: PathBuf, editor: &Editor) -> Result<FileExplorer, std
             }
         },
     )];
+
+    let root1 = root.clone();
+    let root2 = root.clone();
+    let root3 = root.clone();
+
     let picker = Picker::new(
         columns,
         0,
         directory_content,
-        (root, directory_style),
+        (root.clone(), directory_style),
         move |cx, (path, is_dir): &(PathBuf, bool), action| {
             if *is_dir {
                 let new_root = helix_stdx::path::normalize(path);
@@ -368,7 +402,15 @@ pub fn file_explorer(root: PathBuf, editor: &Editor) -> Result<FileExplorer, std
             }
         },
     )
-    .with_preview(|_editor, (path, _is_dir)| Some((path.as_path().into(), None)));
+    .with_initial_cursor(initial_cursor)
+    .with_preview(|_editor, (path, _is_dir)| Some((path.as_path().into(), None)))
+    .with_custom_key_cb_many(vec![
+        (alt!('a'), explorer_new_file(root1)),
+        (alt!('x'), explorer_delete_file(root2)),
+        (alt!('r'), explorer_rename()),
+        (alt!('-'), explorer_directory_up(root3)),
+        (alt!('.'), explorer_focus_current()),
+    ]);
 
     Ok(picker)
 }
@@ -429,6 +471,338 @@ fn get_child_if_single_dir(path: &Path) -> Option<PathBuf> {
     } else {
         None
     }
+}
+
+/// handles the alt_a key for explorer
+/// it creates a prompt to put a filename, and creates that file
+/// then it refreshes the picker
+fn explorer_new_file(root: PathBuf) -> PickerCustomKeyCb<(PathBuf, bool)> {
+    Box::new(move |cx, _path, _action| {
+        let root = root.clone();
+
+        cx.jobs.callback(async move {
+            let call: Callback =
+                Callback::EditorCompositor(Box::new(move |_editor, compositor| {
+                    let prompt = Prompt::new(
+                        format!("new file in {}: ", root.display()).into(),
+                        None,
+                        ui::completers::none,
+                        move |cx, s, event| {
+                            if event != PromptEvent::Validate || s.is_empty() {
+                                return;
+                            }
+
+                            let root = root.clone();
+
+                            let path = root.join(s);
+
+                            if path.symlink_metadata().is_ok() {
+                                cx.editor
+                                    .set_error(format!("{} already exist", path.display()));
+                                return;
+                            }
+
+                            let new_path = path.clone();
+
+                            let is_dir = s.chars().last().is_some_and(std::path::is_separator);
+
+                            if let Err(e) = cx.editor.create_path(&path, is_dir) {
+                                cx.editor.set_error(format!("failed to create file: {}", e));
+                                return;
+                            }
+
+                            cx.jobs.callback(async move {
+                                let call: Callback = Callback::EditorCompositor(Box::new(
+                                    move |editor, compositor| {
+                                        if let Ok(picker) = file_explorer_with_initial_cursor(
+                                            root,
+                                            editor,
+                                            |_, directory_content| {
+                                                get_initial_cursor_position_of(
+                                                    directory_content,
+                                                    new_path.as_path(),
+                                                )
+                                            },
+                                        ) {
+                                            compositor.replace_top_or_push(
+                                                picker::ID,
+                                                overlay::overlaid(picker),
+                                            );
+                                        }
+                                    },
+                                ));
+                                Ok(call)
+                            });
+                        },
+                    );
+
+                    compositor.push(Box::new(prompt));
+                }));
+            Ok(call)
+        });
+    })
+}
+
+/// handles the alt_r key for explorer
+/// renames the file under cursor
+/// then it refreshes the picker
+fn explorer_rename() -> PickerCustomKeyCb<(PathBuf, bool)> {
+    Box::new(move |cx, path, _action| {
+        let path = match path {
+            Some(p) => p,
+            None => {
+                cx.editor.set_error("no path to rename");
+                return;
+            }
+        };
+
+        if path.0.ends_with("..") {
+            cx.editor.set_error("cannot rename ..");
+            return;
+        }
+
+        let (old_path, is_dir) = path.clone();
+        let path_clone = old_path.clone();
+
+        let path_as_string = path_clone.to_string_lossy().into_owned();
+
+        cx.jobs.callback(async move {
+            let call: Callback = Callback::EditorCompositor(Box::new(move |editor, compositor| {
+                let prompt = Prompt::new(
+                    "rename: ".into(),
+                    None,
+                    ui::completers::none,
+                    move |cx, s, event| {
+                        if event != PromptEvent::Validate || s.is_empty() {
+                            return;
+                        }
+
+                        let new_path = Path::new(s);
+
+                        if new_path.symlink_metadata().is_ok()
+                            && !same_file::is_same_file(&old_path, new_path).unwrap_or(false)
+                        {
+                            cx.editor.set_error("new location already exist");
+                            return;
+                        }
+
+                        if let Some(new_path_directory) = new_path.parent() {
+                            if !new_path_directory.is_dir() {
+                                if let Err(e) = std::fs::create_dir_all(new_path_directory) {
+                                    cx.editor.set_error(format!(
+                                        "failed to create parent directories: {}",
+                                        e
+                                    ));
+                                    return;
+                                }
+                            }
+                        }
+
+                        if let Err(e) = cx.editor.move_path(&old_path, new_path) {
+                            cx.editor.set_error(format!("failed to move file: {}", e));
+                            return;
+                        }
+
+                        // if renamed dir, refresh all docs under that dir
+                        let new_path = canonicalize(new_path);
+                        let old_path = canonicalize(&old_path);
+
+                        if is_dir {
+                            let moved = cx
+                                .editor
+                                .documents()
+                                .filter_map(|doc| {
+                                    let path = doc.path()?.strip_prefix(&old_path).ok()?;
+                                    Some((doc.id(), new_path.join(path)))
+                                })
+                                .collect::<Vec<_>>();
+
+                            for (id, path) in moved {
+                                cx.editor.set_doc_path(id, &path);
+                            }
+                        }
+
+                        let parent = new_path
+                            .parent()
+                            .map(Path::to_path_buf)
+                            .unwrap_or(new_path.clone());
+
+                        cx.jobs.callback(async move {
+                            let call: Callback =
+                                Callback::EditorCompositor(Box::new(move |editor, compositor| {
+                                    if let Ok(picker) = file_explorer_with_initial_cursor(
+                                        parent,
+                                        editor,
+                                        |_, directory_content| {
+                                            get_initial_cursor_position_of(
+                                                directory_content,
+                                                &new_path,
+                                            )
+                                        },
+                                    ) {
+                                        compositor.replace_top_or_push(
+                                            picker::ID,
+                                            overlay::overlaid(picker),
+                                        );
+                                    }
+                                }));
+                            Ok(call)
+                        });
+                    },
+                );
+
+                let prompt = prompt.with_line(path_as_string, editor);
+
+                compositor.push(Box::new(prompt));
+            }));
+            Ok(call)
+        });
+    })
+}
+
+/// alt-x deletes the current selected file
+/// and refreshes the picker
+fn explorer_delete_file(root: PathBuf) -> PickerCustomKeyCb<(PathBuf, bool)> {
+    Box::new(move |cx, path, _action| {
+        let path_to_delete = match path {
+            Some(p) => p,
+            None => {
+                cx.editor.set_error("no path to delete");
+                return;
+            }
+        };
+
+        if path_to_delete.0.ends_with("..") {
+            cx.editor.set_error("cannot delete ..");
+            return;
+        }
+
+        let root = root.clone();
+        let path_to_delete = path_to_delete.clone();
+        cx.jobs.callback(async move {
+            let call = Callback::EditorCompositor(Box::new(move |editor, compositor| {
+                let file_or_dirname = match path_to_delete.0.file_name() {
+                    Some(fname) => fname.display(),
+                    None => {
+                        editor.set_error(format!(
+                            "could not get filename of {}",
+                            path_to_delete.0.display()
+                        ));
+                        return;
+                    }
+                };
+
+                let prompt = Prompt::new(
+                    format!("delete {}? [y] ", file_or_dirname).into(),
+                    None,
+                    ui::completers::none,
+                    move |cx, s, event| {
+                        if event != PromptEvent::Validate || s.to_lowercase() != "y" {
+                            return;
+                        }
+
+                        let deleted = canonicalize(&path_to_delete.0);
+                        let affected: Vec<_> = cx
+                            .editor
+                            .documents()
+                            .filter(|doc| doc.path().is_some_and(|p| p.starts_with(&deleted)))
+                            .map(|doc| doc.id())
+                            .collect();
+
+                        if let Err(e) = cx.editor.delete_path(path_to_delete.0.as_path(), true) {
+                            cx.editor.set_error(format!("failed to delete file: {}", e));
+                            return;
+                        }
+
+                        let kept = affected.len();
+                        if kept > 0 {
+                            cx.editor.set_error(format!(
+                                "{kept} buffer(s) still point at deleted paths"
+                            ));
+                        }
+
+                        let root = root.clone();
+                        cx.jobs.callback(async move {
+                            let call: Callback =
+                                Callback::EditorCompositor(Box::new(move |editor, compositor| {
+                                    if let Ok(picker) = file_explorer(root, editor) {
+                                        compositor.replace_top_or_push(
+                                            picker::ID,
+                                            overlay::overlaid(picker),
+                                        );
+                                    }
+                                }));
+                            Ok(call)
+                        });
+                    },
+                );
+
+                compositor.push(Box::new(prompt));
+            }));
+            Ok(call)
+        })
+    })
+}
+
+/// handles explorer alt minus
+/// goes up a directory
+/// refreshes the picker
+fn explorer_directory_up(root: PathBuf) -> PickerCustomKeyCb<(PathBuf, bool)> {
+    Box::new(move |cx, _path, _action| {
+        let parent = match root.clone().parent() {
+            Some(r) => r.to_path_buf(),
+            None => {
+                cx.editor.set_error("No more parent to go up");
+                return;
+            }
+        };
+
+        cx.jobs.callback(async move {
+            let call: Callback = Callback::EditorCompositor(Box::new(move |editor, compositor| {
+                if let Ok(picker) = file_explorer(parent, editor) {
+                    compositor.replace_top_or_push(picker::ID, overlay::overlaid(picker));
+                }
+            }));
+            Ok(call)
+        });
+    })
+}
+
+/// handles explorer alt dot
+/// opens directory in current file location
+/// refreshes the picker
+fn explorer_focus_current() -> PickerCustomKeyCb<(PathBuf, bool)> {
+    Box::new(move |cx, _path, _action| {
+        let doc_dir = doc!(cx.editor)
+            .path()
+            .and_then(|path| path.parent().map(|path| path.to_path_buf()));
+
+        let path = match doc_dir {
+            Some(path) => path,
+            None => {
+                let cwd = helix_stdx::env::current_working_dir();
+                if !cwd.exists() {
+                    cx.editor.set_error(
+                        "Current buffer has no parent and current working directory does not exist",
+                    );
+                    return;
+                }
+                cx.editor.set_status(
+                "Current buffer has no parent, opening file explorer in current working directory",
+            );
+                cwd
+            }
+        };
+
+        cx.jobs.callback(async move {
+            let call: Callback = Callback::EditorCompositor(Box::new(move |editor, compositor| {
+                if let Ok(picker) = file_explorer(path, editor) {
+                    compositor.replace_top_or_push(picker::ID, overlay::overlaid(picker));
+                }
+            }));
+            Ok(call)
+        });
+    })
 }
 
 pub mod completers {
@@ -631,7 +1005,7 @@ pub mod completers {
         let is_tilde = input == "~";
         let path = helix_stdx::path::expand_tilde(Path::new(input));
 
-        let (dir, file_name) = if input.ends_with(std::path::MAIN_SEPARATOR) {
+        let (dir, file_name) = if input.chars().last().is_some_and(std::path::is_separator) {
             (path, None)
         } else {
             let is_period = (input.ends_with((format!("{}.", std::path::MAIN_SEPARATOR)).as_str())

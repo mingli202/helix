@@ -124,6 +124,16 @@ impl Compositor {
         }
     }
 
+    /// Replace the top most component that has the given `id` with the new layer and if
+    /// no component is found, push the layer normally.
+    pub fn replace_top_or_push<T: Component>(&mut self, id: &'static str, layer: T) {
+        if let Some(component) = self.find_top_id(id) {
+            *component = layer;
+        } else {
+            self.push(Box::new(layer))
+        }
+    }
+
     pub fn pop(&mut self) -> Option<Box<dyn Component>> {
         self.layers.pop()
     }
@@ -213,6 +223,15 @@ impl Compositor {
     pub fn find_id<T: 'static>(&mut self, id: &'static str) -> Option<&mut T> {
         self.layers
             .iter_mut()
+            .find(|component| component.id() == Some(id))
+            .and_then(|component| component.as_any_mut().downcast_mut())
+    }
+
+    /// finds the top most component with the given id
+    pub fn find_top_id<T: 'static>(&mut self, id: &'static str) -> Option<&mut T> {
+        self.layers
+            .iter_mut()
+            .rev()
             .find(|component| component.id() == Some(id))
             .and_then(|component| component.as_any_mut().downcast_mut())
     }

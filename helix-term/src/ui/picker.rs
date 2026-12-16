@@ -47,6 +47,7 @@ use helix_core::{
 use helix_view::{
     editor::Action,
     graphics::{CursorKind, Margin, Modifier, Rect},
+    input::KeyEvent,
     theme::Style,
     view::ViewPosition,
     Document, DocumentId, Editor,
@@ -272,6 +273,9 @@ pub struct Picker<T: 'static + Send + Sync, D: 'static> {
     /// An event handler for syntax highlighting the currently previewed file.
     preview_highlight_handler: Sender<Arc<Path>>,
     dynamic_query_handler: Option<Sender<DynamicQueryChange>>,
+
+    // custom key mapping
+    custom_keys: HashMap<KeyEvent, PickerCustomKeyCb<T>>,
 }
 
 impl<T: 'static + Send + Sync, D: 'static + Send + Sync> Picker<T, D> {
@@ -397,6 +401,8 @@ impl<T: 'static + Send + Sync, D: 'static + Send + Sync> Picker<T, D> {
             file_fn: None,
             preview_highlight_handler: PreviewHighlightHandler::<T, D>::default().spawn(),
             dynamic_query_handler: None,
+
+            custom_keys: HashMap::new(),
         }
     }
 
@@ -455,6 +461,24 @@ impl<T: 'static + Send + Sync, D: 'static + Send + Sync> Picker<T, D> {
 
     pub fn with_default_action(mut self, action: Action) -> Self {
         self.default_action = action;
+        self
+    }
+
+    /// register a custom key action
+    pub fn with_custom_key_cb(mut self, key: KeyEvent, cb: PickerCustomKeyCb<T>) -> Self {
+        self.custom_keys.insert(key, cb);
+        self
+    }
+
+    /// register a list of custom key actions
+    pub fn with_custom_key_cb_many(
+        mut self,
+        key_cbs: Vec<(KeyEvent, PickerCustomKeyCb<T>)>,
+    ) -> Self {
+        for (key, cb) in key_cbs {
+            self = self.with_custom_key_cb(key, cb);
+        }
+
         self
     }
 
@@ -1175,8 +1199,12 @@ impl<I: 'static + Send + Sync, D: 'static + Send + Sync> Component for Picker<I,
             ctrl!('t') => {
                 self.toggle_preview();
             }
-            _ => {
-                self.prompt_handle_event(event, ctx);
+            k => {
+                if let Some(cb) = self.custom_keys.get(&k) {
+                    (cb)(ctx, self.selection(), self.default_action);
+                } else {
+                    self.prompt_handle_event(event, ctx);
+                }
             }
         }
 
@@ -1211,3 +1239,4 @@ impl<T: 'static + Send + Sync, D> Drop for Picker<T, D> {
 }
 
 type PickerCallback<T> = Box<dyn Fn(&mut Context, &T, Action)>;
+pub type PickerCustomKeyCb<T> = Box<dyn Fn(&mut Context, Option<&T>, Action)>;
