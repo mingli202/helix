@@ -1235,4 +1235,4 @@ impl<T: 'static + Send + Sync, D> Drop for Picker<T, D> {
     }
 }
 
-type PickerCallback<T> = Box<dyn Fn(&mut Context, &T, Action)>;
+pub type PickerCallback<T> = Box<dyn Fn(&mut Context, &T, Action)>;

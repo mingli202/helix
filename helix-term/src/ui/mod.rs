@@ -19,6 +19,7 @@ mod text_decorations;
 
 use crate::compositor::{Compositor, Context};
 use crate::job::{self, Callback};
+use crate::ui::picker::PickerCallback;
 use crate::{alt, filter_picker_entry, ui};
 pub use completion::Completion;
 pub use editor::EditorView;
@@ -367,6 +368,10 @@ fn file_explorer_with_initial_cursor(
             }
         },
     )];
+
+    let root1 = root.clone();
+    let root2 = root.clone();
+
     let picker = Picker::new(
         columns,
         0,
@@ -397,10 +402,10 @@ fn file_explorer_with_initial_cursor(
     )
     .with_initial_cursor(initial_cursor)
     .with_preview(|_editor, (path, _is_dir)| Some((path.as_path().into(), None)))
-    .with_custom_key_cb_many(vec![(
-        alt!('a'),
-        Box::new(move |cx, _path, _action| explorer_handle_alt_a(cx, root.clone())),
-    )]);
+    .with_custom_key_cb_many(vec![
+        (alt!('a'), explorer_handle_alt_a(root1.clone())),
+        (alt!('d'), explorer_handle_alt_d(root2)),
+    ]);
 
     Ok(picker)
 }
@@ -466,55 +471,86 @@ fn get_child_if_single_dir(path: &Path) -> Option<PathBuf> {
 /// handles the alt_a key for explorer
 /// it creates a prompt to put a filename, and creates that file
 /// then it refreshes the picker
-fn explorer_handle_alt_a(cx: &mut Context, root: PathBuf) {
-    let root = root.clone();
+fn explorer_handle_alt_a(root: PathBuf) -> PickerCallback<(PathBuf, bool)> {
+    Box::new(move |cx, _path, _action| {
+        let root = root.clone();
 
-    cx.jobs.callback(async move {
-        let call: Callback = Callback::EditorCompositor(Box::new(move |_editor, compositor| {
-            let prompt = Prompt::new(
-                format!("new file in {}: ", root.display()).into(),
-                None,
-                ui::completers::none,
-                move |cx, s, event| {
-                    if event != PromptEvent::Validate || s.is_empty() {
-                        return;
-                    }
+        cx.jobs.callback(async move {
+            let call: Callback =
+                Callback::EditorCompositor(Box::new(move |_editor, compositor| {
+                    let prompt = Prompt::new(
+                        format!("new file in {}: ", root.display()).into(),
+                        None,
+                        ui::completers::none,
+                        move |cx, s, event| {
+                            if event != PromptEvent::Validate || s.is_empty() {
+                                return;
+                            }
 
-                    let root = root.clone();
+                            let root = root.clone();
 
-                    let path = root.join(s);
-                    let new_path = path.clone();
-                    if let Err(e) = std::fs::File::create(path) {
-                        cx.editor.set_error(format!("failed to create file: {}", e));
-                        return;
-                    }
+                            let path = root.join(s);
 
-                    cx.jobs.callback(async move {
-                        let call: Callback =
-                            Callback::EditorCompositor(Box::new(move |editor, compositor| {
-                                if let Ok(picker) = file_explorer_with_initial_cursor(
-                                    root,
-                                    editor,
-                                    |_, directory_content| {
-                                        get_initial_cursor_position_of(
-                                            directory_content,
-                                            new_path.as_path(),
-                                        )
+                            if path.symlink_metadata().is_ok() {
+                                cx.editor
+                                    .set_error(format!("{} already exist", path.display()));
+                                return;
+                            }
+
+                            let new_path = path.clone();
+
+                            let is_dir = s.ends_with(std::path::MAIN_SEPARATOR);
+
+                            if let Err(e) = cx.editor.create_path(&path, is_dir) {
+                                cx.editor.set_error(format!("failed to create file: {}", e));
+                                return;
+                            }
+
+                            cx.jobs.callback(async move {
+                                let call: Callback = Callback::EditorCompositor(Box::new(
+                                    move |editor, compositor| {
+                                        if let Ok(picker) = file_explorer_with_initial_cursor(
+                                            root,
+                                            editor,
+                                            |_, directory_content| {
+                                                get_initial_cursor_position_of(
+                                                    directory_content,
+                                                    new_path.as_path(),
+                                                )
+                                            },
+                                        ) {
+                                            compositor.replace_or_push(
+                                                picker::ID,
+                                                overlay::overlaid(picker),
+                                            );
+                                        }
                                     },
-                                ) {
-                                    compositor
-                                        .replace_or_push(picker::ID, overlay::overlaid(picker));
-                                }
-                            }));
-                        Ok(call)
-                    });
-                },
-            );
+                                ));
+                                Ok(call)
+                            });
+                        },
+                    );
 
-            compositor.push(Box::new(prompt));
-        }));
-        Ok(call)
-    });
+                    compositor.push(Box::new(prompt));
+                }));
+            Ok(call)
+        });
+    })
+}
+
+/// alt-d deletes the current selected file
+fn explorer_handle_alt_d(root: PathBuf) -> PickerCallback<(PathBuf, bool)> {
+    Box::new(move |cx, path_to_delete, _action| {
+        let root = root.clone();
+        cx.jobs.callback(async move {
+            let call: Callback = Callback::EditorCompositor(Box::new(move |editor, compositor| {
+                if let Ok(picker) = file_explorer(root, editor) {
+                    compositor.replace_or_push(picker::ID, overlay::overlaid(picker));
+                }
+            }));
+            Ok(call)
+        });
+    })
 }
 
 pub mod completers {
