@@ -691,9 +691,25 @@ fn explorer_delete_file(root: PathBuf) -> PickerCustomKeyCb<(PathBuf, bool)> {
                             return;
                         }
 
+                        let deleted = canonicalize(&path_to_delete.0);
+                        // collect before deleting: canonicalize can't resolve symlinks once the path is gone
+                        let affected: Vec<_> = cx
+                            .editor
+                            .documents()
+                            .filter(|doc| doc.path().is_some_and(|p| p.starts_with(&deleted)))
+                            .map(|doc| doc.id())
+                            .collect();
+
                         if let Err(e) = cx.editor.delete_path(path_to_delete.0.as_path(), true) {
                             cx.editor.set_error(format!("failed to delete file: {}", e));
                             return;
+                        }
+
+                        let kept = affected.len();
+                        if kept > 0 {
+                            cx.editor.set_error(format!(
+                                "{kept} modified buffer(s) still point at deleted paths"
+                            ));
                         }
 
                         let root = root.clone();
