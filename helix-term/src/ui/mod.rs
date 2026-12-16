@@ -23,6 +23,7 @@ use crate::ui::picker::PickerCustomKeyCb;
 use crate::{alt, filter_picker_entry, ui};
 pub use completion::Completion;
 pub use editor::EditorView;
+use helix_stdx::path::canonicalize;
 use helix_stdx::rope;
 use helix_view::theme::Style;
 pub use markdown::Markdown;
@@ -405,11 +406,11 @@ fn file_explorer_with_initial_cursor(
     .with_initial_cursor(initial_cursor)
     .with_preview(|_editor, (path, _is_dir)| Some((path.as_path().into(), None)))
     .with_custom_key_cb_many(vec![
-        (alt!('a'), explorer_handle_alt_a(root1)),
-        (alt!('x'), explorer_handle_alt_x(root2)),
-        (alt!('r'), explorer_handle_alt_r(root3)),
-        (alt!('-'), explorer_handle_alt_minus(root4)),
-        (alt!('.'), explorer_handle_alt_dot()),
+        (alt!('a'), explorer_new_file(root1)),
+        (alt!('x'), explorer_delete_file(root2)),
+        (alt!('r'), explorer_rename(root3)),
+        (alt!('-'), explorer_directory_up(root4)),
+        (alt!('.'), explorer_focus_current()),
     ]);
 
     Ok(picker)
@@ -476,7 +477,7 @@ fn get_child_if_single_dir(path: &Path) -> Option<PathBuf> {
 /// handles the alt_a key for explorer
 /// it creates a prompt to put a filename, and creates that file
 /// then it refreshes the picker
-fn explorer_handle_alt_a(root: PathBuf) -> PickerCustomKeyCb<(PathBuf, bool)> {
+fn explorer_new_file(root: PathBuf) -> PickerCustomKeyCb<(PathBuf, bool)> {
     Box::new(move |cx, _path, _action| {
         let root = root.clone();
 
@@ -546,7 +547,7 @@ fn explorer_handle_alt_a(root: PathBuf) -> PickerCustomKeyCb<(PathBuf, bool)> {
 /// handles the alt_r key for explorer
 /// renames the file under cursor
 /// then it refreshes the picker
-fn explorer_handle_alt_r(root: PathBuf) -> PickerCustomKeyCb<(PathBuf, bool)> {
+fn explorer_rename(root: PathBuf) -> PickerCustomKeyCb<(PathBuf, bool)> {
     Box::new(move |cx, path, _action| {
         let path = match path {
             Some(p) => p,
@@ -562,8 +563,8 @@ fn explorer_handle_alt_r(root: PathBuf) -> PickerCustomKeyCb<(PathBuf, bool)> {
         }
 
         let root = root.clone();
-        let (path, _is_dir) = path.clone();
-        let path_clone = path.clone();
+        let (old_path, is_dir) = path.clone();
+        let path_clone = old_path.clone();
 
         let path_as_string = path_clone.to_string_lossy().into_owned();
 
@@ -581,7 +582,7 @@ fn explorer_handle_alt_r(root: PathBuf) -> PickerCustomKeyCb<(PathBuf, bool)> {
                         let new_path = Path::new(s);
 
                         if new_path.symlink_metadata().is_ok()
-                            && !same_file::is_same_file(&path, &new_path).unwrap_or(false)
+                            && !same_file::is_same_file(&old_path, &new_path).unwrap_or(false)
                         {
                             cx.editor.set_error("new location already exist");
                             return;
@@ -599,9 +600,28 @@ fn explorer_handle_alt_r(root: PathBuf) -> PickerCustomKeyCb<(PathBuf, bool)> {
                             }
                         }
 
-                        if let Err(e) = cx.editor.move_path(&path, new_path) {
+                        if let Err(e) = cx.editor.move_path(&old_path, new_path) {
                             cx.editor.set_error(format!("failed to move file: {}", e));
                             return;
+                        }
+
+                        let new_dir = canonicalize(new_path);
+                        let old_dir = canonicalize(&old_path);
+
+                        // if renamed dir, refresh all docs under that dir
+                        if is_dir {
+                            let moved = cx
+                                .editor
+                                .documents()
+                                .filter_map(|doc| {
+                                    let path = doc.path()?.strip_prefix(&old_dir).ok()?;
+                                    Some((doc.id(), new_dir.join(path)))
+                                })
+                                .collect::<Vec<_>>();
+
+                            for (id, path) in moved {
+                                cx.editor.set_doc_path(id, &path);
+                            }
                         }
 
                         let root = root.clone();
@@ -632,7 +652,7 @@ fn explorer_handle_alt_r(root: PathBuf) -> PickerCustomKeyCb<(PathBuf, bool)> {
 
 /// alt-x deletes the current selected file
 /// and refreshes the picker
-fn explorer_handle_alt_x(root: PathBuf) -> PickerCustomKeyCb<(PathBuf, bool)> {
+fn explorer_delete_file(root: PathBuf) -> PickerCustomKeyCb<(PathBuf, bool)> {
     Box::new(move |cx, path, _action| {
         let path_to_delete = match path {
             Some(p) => p,
@@ -702,7 +722,7 @@ fn explorer_handle_alt_x(root: PathBuf) -> PickerCustomKeyCb<(PathBuf, bool)> {
 /// handles explorer alt minus
 /// goes up a directory
 /// refreshes the picker
-fn explorer_handle_alt_minus(root: PathBuf) -> PickerCustomKeyCb<(PathBuf, bool)> {
+fn explorer_directory_up(root: PathBuf) -> PickerCustomKeyCb<(PathBuf, bool)> {
     Box::new(move |cx, _path, _action| {
         let root = match root.clone().parent() {
             Some(r) => r.to_path_buf(),
@@ -726,7 +746,7 @@ fn explorer_handle_alt_minus(root: PathBuf) -> PickerCustomKeyCb<(PathBuf, bool)
 /// handles explorer alt dot
 /// opens directory in current file location
 /// refreshes the picker
-fn explorer_handle_alt_dot() -> PickerCustomKeyCb<(PathBuf, bool)> {
+fn explorer_focus_current() -> PickerCustomKeyCb<(PathBuf, bool)> {
     Box::new(move |cx, _path, _action| {
         let doc_dir = doc!(cx.editor)
             .path()
