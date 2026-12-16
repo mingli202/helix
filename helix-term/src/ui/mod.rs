@@ -703,7 +703,6 @@ fn explorer_delete_file(root: PathBuf) -> PickerCustomKeyCb<(PathBuf, bool)> {
                         }
 
                         let deleted = canonicalize(&path_to_delete.0);
-                        // collect before deleting: canonicalize can't resolve symlinks once the path is gone
                         let affected: Vec<_> = cx
                             .editor
                             .documents()
@@ -719,7 +718,7 @@ fn explorer_delete_file(root: PathBuf) -> PickerCustomKeyCb<(PathBuf, bool)> {
                         let kept = affected.len();
                         if kept > 0 {
                             cx.editor.set_error(format!(
-                                "{kept} modified buffer(s) still point at deleted paths"
+                                "{kept} buffer(s) still point at deleted paths"
                             ));
                         }
 
