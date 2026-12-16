@@ -576,6 +576,11 @@ fn explorer_handle_alt_r(root: PathBuf) -> PickerCallback<(PathBuf, bool)> {
 
                         let new_path = Path::new(s);
 
+                        if new_path.symlink_metadata().is_ok() {
+                            cx.editor.set_error("new location already exist");
+                            return;
+                        }
+
                         if let Some(new_path_directory) = new_path.parent() {
                             if !new_path_directory.is_dir() {
                                 if let Err(e) = std::fs::create_dir_all(new_path_directory) {
@@ -584,6 +589,7 @@ fn explorer_handle_alt_r(root: PathBuf) -> PickerCallback<(PathBuf, bool)> {
                                         e
                                     ));
                                 }
+                                return;
                             }
                         }
 
