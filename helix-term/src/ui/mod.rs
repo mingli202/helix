@@ -504,7 +504,7 @@ fn explorer_handle_alt_a(root: PathBuf) -> PickerCustomKeyCb<(PathBuf, bool)> {
 
                             let new_path = path.clone();
 
-                            let is_dir = s.ends_with(std::path::MAIN_SEPARATOR);
+                            let is_dir = s.chars().last().is_some_and(std::path::is_separator);
 
                             if let Err(e) = cx.editor.create_path(&path, is_dir) {
                                 cx.editor.set_error(format!("failed to create file: {}", e));
@@ -965,7 +965,7 @@ pub mod completers {
         let is_tilde = input == "~";
         let path = helix_stdx::path::expand_tilde(Path::new(input));
 
-        let (dir, file_name) = if input.ends_with(std::path::MAIN_SEPARATOR) {
+        let (dir, file_name) = if input.chars().last().is_some_and(std::path::is_separator) {
             (path, None)
         } else {
             let is_period = (input.ends_with((format!("{}.", std::path::MAIN_SEPARATOR)).as_str())
