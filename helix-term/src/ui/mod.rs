@@ -372,6 +372,7 @@ fn file_explorer_with_initial_cursor(
     let root1 = root.clone();
     let root2 = root.clone();
     let root3 = root.clone();
+    let root4 = root.clone();
 
     let picker = Picker::new(
         columns,
@@ -407,6 +408,7 @@ fn file_explorer_with_initial_cursor(
         (alt!('a'), explorer_handle_alt_a(root1)),
         (alt!('d'), explorer_handle_alt_d(root2)),
         (alt!('r'), explorer_handle_alt_r(root3)),
+        (alt!('-'), explorer_handle_alt_minus(root4)),
     ]);
 
     Ok(picker)
@@ -664,6 +666,30 @@ fn explorer_handle_alt_d(root: PathBuf) -> PickerCallback<(PathBuf, bool)> {
             }));
             Ok(call)
         })
+    })
+}
+
+/// handles explorer alt minus
+/// goes up a directory
+/// refreshes the picker
+fn explorer_handle_alt_minus(root: PathBuf) -> PickerCallback<(PathBuf, bool)> {
+    Box::new(move |cx, _path, _action| {
+        let root = match root.clone().parent() {
+            Some(r) => r.to_path_buf(),
+            None => {
+                cx.editor.set_error("No more parent to go up");
+                return;
+            }
+        };
+
+        cx.jobs.callback(async move {
+            let call: Callback = Callback::EditorCompositor(Box::new(move |editor, compositor| {
+                if let Ok(picker) = file_explorer(root, editor) {
+                    compositor.replace_or_push(picker::ID, overlay::overlaid(picker));
+                }
+            }));
+            Ok(call)
+        });
     })
 }
 
