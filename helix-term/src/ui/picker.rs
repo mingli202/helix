@@ -1198,10 +1198,10 @@ impl<I: 'static + Send + Sync, D: 'static + Send + Sync> Component for Picker<I,
             }
             k => {
                 if let (Some(cb), Some(option)) = (self.custom_keys.get(&k), self.selection()) {
-                    (cb)(ctx, option, self.default_action)
+                    (cb)(ctx, option, self.default_action);
+                } else {
+                    self.prompt_handle_event(event, ctx);
                 }
-
-                self.prompt_handle_event(event, ctx);
             }
         }
 
