@@ -409,6 +409,7 @@ fn file_explorer_with_initial_cursor(
         (alt!('d'), explorer_handle_alt_d(root2)),
         (alt!('r'), explorer_handle_alt_r(root3)),
         (alt!('-'), explorer_handle_alt_minus(root4)),
+        (alt!('.'), explorer_handle_alt_dot()),
     ]);
 
     Ok(picker)
@@ -685,6 +686,43 @@ fn explorer_handle_alt_minus(root: PathBuf) -> PickerCallback<(PathBuf, bool)> {
         cx.jobs.callback(async move {
             let call: Callback = Callback::EditorCompositor(Box::new(move |editor, compositor| {
                 if let Ok(picker) = file_explorer(root, editor) {
+                    compositor.replace_or_push(picker::ID, overlay::overlaid(picker));
+                }
+            }));
+            Ok(call)
+        });
+    })
+}
+
+/// handles explorer alt dot
+/// opens directory in current file location
+/// refreshes the picker
+fn explorer_handle_alt_dot() -> PickerCallback<(PathBuf, bool)> {
+    Box::new(move |cx, _path, _action| {
+        let doc_dir = doc!(cx.editor)
+            .path()
+            .and_then(|path| path.parent().map(|path| path.to_path_buf()));
+
+        let path = match doc_dir {
+            Some(path) => path,
+            None => {
+                let cwd = helix_stdx::env::current_working_dir();
+                if !cwd.exists() {
+                    cx.editor.set_error(
+                        "Current buffer has no parent and current working directory does not exist",
+                    );
+                    return;
+                }
+                cx.editor.set_error(
+                "Current buffer has no parent, opening file explorer in current working directory",
+            );
+                cwd
+            }
+        };
+
+        cx.jobs.callback(async move {
+            let call: Callback = Callback::EditorCompositor(Box::new(move |editor, compositor| {
+                if let Ok(picker) = file_explorer(path, editor) {
                     compositor.replace_or_push(picker::ID, overlay::overlaid(picker));
                 }
             }));
