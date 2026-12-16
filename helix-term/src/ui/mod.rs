@@ -406,7 +406,7 @@ fn file_explorer_with_initial_cursor(
     .with_preview(|_editor, (path, _is_dir)| Some((path.as_path().into(), None)))
     .with_custom_key_cb_many(vec![
         (alt!('a'), explorer_handle_alt_a(root1)),
-        (alt!('d'), explorer_handle_alt_d(root2)),
+        (alt!('x'), explorer_handle_alt_x(root2)),
         (alt!('r'), explorer_handle_alt_r(root3)),
         (alt!('-'), explorer_handle_alt_minus(root4)),
         (alt!('.'), explorer_handle_alt_dot()),
@@ -636,7 +636,7 @@ fn explorer_handle_alt_r(root: PathBuf) -> PickerCustomKeyCb<(PathBuf, bool)> {
 
 /// alt-d deletes the current selected file
 /// and refreshes the picker
-fn explorer_handle_alt_d(root: PathBuf) -> PickerCustomKeyCb<(PathBuf, bool)> {
+fn explorer_handle_alt_x(root: PathBuf) -> PickerCustomKeyCb<(PathBuf, bool)> {
     Box::new(move |cx, path, _action| {
         let path_to_delete = match path {
             Some(p) => p,
