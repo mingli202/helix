@@ -548,6 +548,10 @@ fn explorer_handle_alt_a(root: PathBuf) -> PickerCallback<(PathBuf, bool)> {
 /// then it refreshes the picker
 fn explorer_handle_alt_r(root: PathBuf) -> PickerCallback<(PathBuf, bool)> {
     Box::new(move |cx, path, _action| {
+        if path.0.ends_with("..") {
+            return;
+        }
+
         let root = root.clone();
         let (path, _is_dir) = path.clone();
         let path_clone = path.clone();
@@ -626,6 +630,10 @@ fn explorer_handle_alt_r(root: PathBuf) -> PickerCallback<(PathBuf, bool)> {
 /// and refreshes the picker
 fn explorer_handle_alt_d(root: PathBuf) -> PickerCallback<(PathBuf, bool)> {
     Box::new(move |cx, path_to_delete, _action| {
+        if path_to_delete.0.ends_with("..") {
+            return;
+        }
+
         let root = root.clone();
         let path_to_delete = path_to_delete.clone();
         cx.jobs.callback(async move {
