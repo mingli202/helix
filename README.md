@@ -1,64 +1,41 @@
-<div align="center">
+# Personal helix fork
 
-<h1>
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="logo_dark.svg">
-  <source media="(prefers-color-scheme: light)" srcset="logo_light.svg">
-  <img alt="Helix" height="128" src="logo_light.svg">
-</picture>
-</h1>
+Helix is great editor and I really like it, but there are a few things that it doesn't have that I
+wish it had. This is helix with features that I want but the team might not. It includes:
 
-[![Build status](https://github.com/helix-editor/helix/actions/workflows/build.yml/badge.svg)](https://github.com/helix-editor/helix/actions)
-[![GitHub Release](https://img.shields.io/github/v/release/helix-editor/helix)](https://github.com/helix-editor/helix/releases/latest)
-[![Documentation](https://shields.io/badge/-documentation-452859)](https://docs.helix-editor.com/)
-[![GitHub contributors](https://img.shields.io/github/contributors/helix-editor/helix)](https://github.com/helix-editor/helix/graphs/contributors)
-[![Matrix Space](https://img.shields.io/matrix/helix-community:matrix.org)](https://matrix.to/#/#helix-community:matrix.org)
+- Another way reading diagnostics: diagnostics are shown in a hover popup rather than the built-in
+  inline diagnostics. The maintainer said they didn't want other ways of displaying diagnostics
+  [link](https://github.com/helix-editor/helix/issues/10498#issuecomment-2061867558).
+- Keymaps for create/deleting/renaming files and moving around in the explorer picker (finally the
+  explorer is usable). It's still in discussion how we would want to allow for custom remaps in the
+  config file since it's not a scriptable language [#5505](https://github.com/helix-editor/helix/issues/5505).
+- Better ASM treesitter highlighting.
+- Added tsc language server so I can use it intead of tsserver.
+- TODO: linter support.
+- TODO: popups that is a normal buffer so I can have my keymaps on it.
 
-</div>
+## Install
 
-![Screenshot](./screenshot.png)
+My fork is being installed automatically through home manager in my [.dotfiles](https://github.com/mingli202/.dotfiles/blob/main/home-manager/home.nix)
+repo. It does
 
-A [Kakoune](https://github.com/mawww/kakoune) / [Neovim](https://github.com/neovim/neovim) inspired editor, written in Rust.
+Clones the repo to ~/dev/helix-fork if it doesn't exist
+```sh
+git clone https://github.com/mingli202/helix --branch personal "$repo"
+```
 
-The editing model is very heavily based on Kakoune; during development I found
-myself agreeing with most of Kakoune's design decisions.
+Then installs it with cargo
+```sh
+GIT_CONFIG_GLOBAL="/dev/null" HELIX_DEFAULT_RUNTIME="$repo/runtime" cargo install --path helix-term --locked
+```
 
-For more information, see the [website](https://helix-editor.com) or
-[documentation](https://docs.helix-editor.com/).
+## Notes
 
-All shortcuts/keymaps can be found [in the documentation on the website](https://docs.helix-editor.com/keymap.html).
+my-helix-fork is a copy of my personal branch on my helix fork. To update the copy, run
+```sh
+# add remote in the helix fork repo containing the personal branch
+git remote add helix-copy git@github.com:mingli202/my-helix-fork.git
 
-[Troubleshooting](https://github.com/helix-editor/helix/wiki/Troubleshooting)
-
-# Features
-
-- Vim-like modal editing
-- Multiple selections
-- Built-in language server support
-- Smart, incremental syntax highlighting and code editing via tree-sitter
-
-Although it's primarily a terminal-based editor, I am interested in exploring
-a custom renderer (similar to Emacs) using wgpu.
-
-Note: Only certain languages have indentation definitions at the moment. Check
-`runtime/queries/<lang>/` for `indents.scm`.
-
-# Installation
-
-[Installation documentation](https://docs.helix-editor.com/install.html).
-
-[![Packaging status](https://repology.org/badge/vertical-allrepos/helix-editor.svg?exclude_unsupported=1)](https://repology.org/project/helix-editor/versions)
-
-# Contributing
-
-Contributing guidelines can be found [here](./docs/CONTRIBUTING.md).
-
-# Getting help
-
-Your question might already be answered on the [FAQ](https://github.com/helix-editor/helix/wiki/FAQ).
-
-Discuss the project on the community [Matrix Space](https://matrix.to/#/#helix-community:matrix.org) (make sure to join `#helix-editor:matrix.org` if you're on a client that doesn't support Matrix Spaces yet).
-
-# Credits
-
-Thanks to [@jakenvac](https://github.com/jakenvac) for designing the logo!
+# push the personal branch to the copy repo
+git push --force-with-lease helix-copy personal:main
+```
