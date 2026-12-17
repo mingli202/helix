@@ -159,3 +159,6 @@ typeset -U path PATH
 # bun
 export BUN_INSTALL="$HOME/.bun"
 export PATH="$BUN_INSTALL/bin:$PATH"
+
+# opam
+export OPAM_SWITCH_PREFIX="$HOME/.opam/default"
