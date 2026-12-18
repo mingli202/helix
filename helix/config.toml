@@ -31,7 +31,6 @@ C-u = ["page_cursor_half_up", "align_view_center"]
 tab = ":bn"
 S-tab = ":bp"
 D = ["diagnostics_hover"]
-G = ["goto_file_end"]
 
 [keys.select]
 tab = "extend_parent_node_end"
