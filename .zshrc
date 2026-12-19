@@ -86,8 +86,8 @@ function logisim {
 	"$jdk/bin/java" -jar "$logisim_path" "$@"
 }
 
-export VISUAL="nvim"
-export EDITOR="nvim"
+export VISUAL="hx"
+export EDITOR="hx"
 
 # some options
 export HISTFILE="$HOME/.zsh_history"
