@@ -8,12 +8,17 @@
       url = "github:nix-community/home-manager";
       inputs.nixpkgs.follows = "nixpkgs";
     };
+    rust-overlay = {
+      url = "github:oxalica/rust-overlay";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
   };
 
   outputs =
     {
       nixpkgs,
       home-manager,
+      rust-overlay,
       ...
     }:
     let
@@ -37,6 +42,7 @@
             {
               home.username = username;
               home.homeDirectory = homeDirectory;
+              nixpkgs.overlays = [ rust-overlay.overlays.default ];
             }
           ];
 

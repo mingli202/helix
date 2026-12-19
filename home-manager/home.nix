@@ -111,11 +111,9 @@ in
       typescript
       biome
 
-      cargo
-      rustc
-      clippy
-      rustfmt
-      rust-analyzer
+      (rust-bin.stable.latest.default.override {
+        extensions = ["rust-src" "rust-analyzer"];
+      })
 
       ocaml
       opam # ocaml package managers
