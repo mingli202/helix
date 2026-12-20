@@ -371,9 +371,10 @@ where
     F: Fn(&mut RenderContext<'a>, Span<'a>) + Copy,
 {
     let position = get_position(context);
+    let total_line_numbers = context.doc.text().len_lines();
     write(
         context,
-        format!(" {}:{} ", position.row + 1, position.col + 1).into(),
+        format!(" {}/{} ", position.row + 1, total_line_numbers).into(),
     );
 }
 
