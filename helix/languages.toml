@@ -25,3 +25,7 @@ auto-format = true
 [[language]]
 name = "c"
 formatter = ["clang-format"]
+
+[[language]]
+name = "json"
+formatter = ["jq"]
