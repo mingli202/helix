@@ -1,24 +1,24 @@
 [[language]]
 name = "typescript"
-language-servers = ["tsc"]
+language-servers = ["tsc", "biome-lsp-proxy", "tailwindcss-ls"]
 formatter = {command = "biome", args = ["format", "--stdin-file-path",  "%{buffer_name}"]}
 auto-format = true
 
 [[language]]
 name = "javascript"
-language-servers = ["tsc"]
+language-servers = ["tsc", "biome-lsp-proxy", "tailwindcss-ls"]
 formatter = {command = "biome", args = ["format", "--stdin-file-path",  "%{buffer_name}"]}
 auto-format = true
 
 [[language]]
 name = "tsx"
-language-servers = ["tsc"]
+language-servers = ["tsc", "biome-lsp-proxy", "tailwindcss-ls"]
 formatter = {command = "biome", args = ["format", "--stdin-file-path",  "%{buffer_name}"]}
 auto-format = true
 
 [[language]]
 name = "jsx"
-language-servers = ["tsc"]
+language-servers = ["tsc", "biome-lsp-proxy", "tailwindcss-ls"]
 formatter = {command = "biome", args = ["format", "--stdin-file-path",  "%{buffer_name}"]}
 auto-format = true
 
