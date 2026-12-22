@@ -20,7 +20,7 @@ mod text_decorations;
 use crate::compositor::Compositor;
 use crate::job::{self, Callback};
 use crate::ui::picker::PickerCustomKeyCb;
-use crate::{alt, filter_picker_entry, ui};
+use crate::{ctrl, filter_picker_entry, ui};
 pub use completion::Completion;
 pub use editor::EditorView;
 use helix_stdx::path::canonicalize;
@@ -405,11 +405,11 @@ fn file_explorer_with_initial_cursor(
     .with_initial_cursor(initial_cursor)
     .with_preview(|_editor, (path, _is_dir)| Some((path.as_path().into(), None)))
     .with_custom_key_cb_many(vec![
-        (alt!('a'), explorer_new_file(root1)),
-        (alt!('x'), explorer_delete_file(root2)),
-        (alt!('r'), explorer_rename()),
-        (alt!(';'), explorer_directory_up(root3)),
-        (alt!('.'), explorer_focus_current()),
+        (ctrl!('c'), explorer_new_file(root1)),
+        (ctrl!('x'), explorer_delete_file(root2)),
+        (ctrl!('r'), explorer_rename()),
+        (ctrl!(','), explorer_directory_up(root3)),
+        (ctrl!('.'), explorer_focus_current()),
     ]);
 
     Ok(picker)
