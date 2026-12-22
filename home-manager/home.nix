@@ -124,6 +124,7 @@ in
       taplo
       jq
       nixfmt
+      nil
 
       # fun
       cbonsai

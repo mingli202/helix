@@ -29,3 +29,7 @@ formatter = ["clang-format"]
 [[language]]
 name = "json"
 formatter = ["jq"]
+
+[[language]]
+name = "nix"
+auto-format = true
