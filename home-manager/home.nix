@@ -112,7 +112,10 @@ in
       biome
 
       (rust-bin.stable.latest.default.override {
-        extensions = ["rust-src" "rust-analyzer"];
+        extensions = [
+          "rust-src"
+          "rust-analyzer"
+        ];
       })
 
       ocaml
@@ -171,7 +174,7 @@ in
     ".config/kitty/kitty.conf".source = mkSymlink "kitty.conf";
     ".config/starship.toml".source = mkSymlink "starship.toml";
     ".config/helix".source = mkSymlink "helix";
-
+    ".config/home-manager".source = mkSymlink "home-manager";
     ".config/zed/settings.json".source = mkSymlink "zed/settings.json";
     ".config/zed/keymap.json".source = mkSymlink "zed/keymap.json";
     ".config/vis".source = mkSymlink "vis";
