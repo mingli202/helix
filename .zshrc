@@ -139,6 +139,14 @@ export PATH="$HOME/.local/bin:$PATH"
 
 # Binaries installed in the default opam switch (no completions or prompt hook)
 export PATH="$HOME/.opam/default/bin:$PATH"
+export OPAM_SWITCH_PREFIX="$HOME/.opam/default"
+
+# bun
+export BUN_INSTALL="$HOME/.bun"
+export PATH="$BUN_INSTALL/bin:$PATH"
+# bun completions
+[ -s "$BUN_INSTALL/_bun" ] && source "$BUN_INSTALL/_bun"
+
 
 # evals
 if command -v starship >/dev/null 2>&1; then
@@ -152,13 +160,3 @@ if command -v fzf >/dev/null 2>&1; then
 fi
 
 typeset -U path PATH
-
-# bun completions
-[ -s "/Users/vincentliu/.bun/_bun" ] && source "/Users/vincentliu/.bun/_bun"
-
-# bun
-export BUN_INSTALL="$HOME/.bun"
-export PATH="$BUN_INSTALL/bin:$PATH"
-
-# opam
-export OPAM_SWITCH_PREFIX="$HOME/.opam/default"
