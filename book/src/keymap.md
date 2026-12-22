@@ -493,7 +493,7 @@ Keys specific to the file explorer picker
 | `Alt-x` | Delete file or directory under cursor     |
 | `Alt-r` | Rename file under cursor.                 |
 | `Alt-.` | Focus the explorer on the current buffer. |
-| `Alt--` | Goes up a directory.                      |
+| `Alt-;` | Goes up a directory.                      |
 
 
 ## Prompt

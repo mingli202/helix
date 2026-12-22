@@ -408,7 +408,7 @@ fn file_explorer_with_initial_cursor(
         (alt!('a'), explorer_new_file(root1)),
         (alt!('x'), explorer_delete_file(root2)),
         (alt!('r'), explorer_rename()),
-        (alt!('-'), explorer_directory_up(root3)),
+        (alt!(';'), explorer_directory_up(root3)),
         (alt!('.'), explorer_focus_current()),
     ]);
 
