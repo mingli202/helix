@@ -65,6 +65,7 @@ in
       imagemagick
       gh
       git
+      git-lfs
       htop
       rsync
       tmux
@@ -268,6 +269,16 @@ in
         # bake the fork's runtime dir into the binary so ~/.config/helix/runtime isn't needed
         run env GIT_CONFIG_GLOBAL="/dev/null" HELIX_DEFAULT_RUNTIME="$HOME/dev/helix-fork/runtime" \
           ${pkgs.cargo}/bin/cargo install --path "$HOME/dev/helix-fork/helix-term" --locked
+      fi
+    '';
+
+    installJsonls = lib.hm.dag.entryAfter [ "installBun" ] ''
+      if [ ! -x "$HOME/.bun/bin/vscode-json-language-server" ]; then
+        verboseEcho "Installing jsonls and others"
+        
+        run ${pkgs.bash}/bin/bash -euo pipefail -c '
+           BUN_INSTALL="$HOME/.bun" "$BUN_INSTALL/bin/bun" install -g vscode-langservers-extracted
+        '
       fi
     '';
   };
