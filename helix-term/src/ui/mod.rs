@@ -408,8 +408,8 @@ fn file_explorer_with_initial_cursor(
         (ctrl!('c'), explorer_new_file(root1)),
         (ctrl!('x'), explorer_delete_file(root2)),
         (ctrl!('r'), explorer_rename()),
-        (ctrl!(','), explorer_directory_up(root3)),
-        (ctrl!('.'), explorer_focus_current()),
+        (ctrl!('o'), explorer_directory_up(root3)),
+        (ctrl!('g'), explorer_focus_current()),
     ]);
 
     Ok(picker)
