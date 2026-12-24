@@ -44,6 +44,7 @@ pub struct LanguageData {
     textobject_query: OnceLock<Option<TextObjectQuery>>,
     tag_query: OnceLock<Option<TagQuery>>,
     rainbow_query: OnceLock<Option<RainbowQuery>>,
+    context_query: OnceLock<Option<ContextQuery>>,
 }
 
 impl LanguageData {
@@ -55,6 +56,7 @@ impl LanguageData {
             textobject_query: OnceLock::new(),
             tag_query: OnceLock::new(),
             rainbow_query: OnceLock::new(),
+            context_query: OnceLock::new(),
         }
     }
 
@@ -222,6 +224,37 @@ impl LanguageData {
             .get_or_init(|| {
                 let grammar = self.syntax_config(loader)?.grammar;
                 Self::compile_rainbow_query(grammar, &self.config)
+                    .map_err(|err| {
+                        log::error!("{err}");
+                    })
+                    .ok()
+                    .flatten()
+            })
+            .as_ref()
+    }
+
+    /// Compiles the context.scm query for a language.
+    pub fn compile_context_query(
+        grammar: Grammar,
+        config: &LanguageConfiguration,
+    ) -> Result<Option<ContextQuery>> {
+        let name = &config.language_id;
+        let text = read_query(name, "context.scm");
+        if text.is_empty() {
+            return Ok(None);
+        }
+        let query = Query::new(grammar, &text, |_, predicate| {
+            Err(InvalidPredicateError::unknown(predicate))
+        })
+        .with_context(|| format!("Failed to compile context.scm queries for '{name}'"))?;
+        Ok(Some(ContextQuery::new(query)))
+    }
+
+    fn context_query(&self, loader: &Loader) -> Option<&ContextQuery> {
+        self.context_query
+            .get_or_init(|| {
+                let grammar = self.syntax_config(loader)?.grammar;
+                Self::compile_context_query(grammar, &self.config)
                     .map_err(|err| {
                         log::error!("{err}");
                     })
@@ -422,6 +455,10 @@ impl Loader {
 
     fn rainbow_query(&self, lang: Language) -> Option<&RainbowQuery> {
         self.language(lang).rainbow_query(self)
+    }
+
+    fn context_query(&self, lang: Language) -> Option<&ContextQuery> {
+        self.language(lang).context_query(self)
     }
 
     pub fn language_server_configs(&self) -> &HashMap<String, LanguageServerConfiguration> {
@@ -726,6 +763,84 @@ impl Syntax {
 
         OverlayHighlights::Heterogenous { highlights }
     }
+
+    /// returns the context lines
+    pub fn context_lines(
+        &self,
+        source: RopeSlice,
+        loader: &Loader,
+        pos: u32,
+    ) -> Vec<ContextHeaderLine> {
+        let mut lines: Vec<(ContextHeaderLine, usize)> = vec![];
+
+        for layer in self.layers_for_byte_range(pos, pos) {
+            let layer = self.layer(layer);
+            let Some(query) = loader.context_query(layer.language) else {
+                continue;
+            };
+            let Some(context_capture) = query.context_capture else {
+                continue;
+            };
+            let Some(tree) = layer.tree() else {
+                continue;
+            };
+
+            let root = tree.root_node();
+
+            let mut cursor = InactiveQueryCursor::new(pos..pos + 1, TREE_SITTER_MATCH_LIMIT)
+                .execute_query(&query.query, &root, RopeInput::new(source));
+
+            let mut seen = HashSet::default();
+
+            while let Some(mat) = cursor.next_match() {
+                let Some(context_node) = mat.nodes_for_capture(context_capture).last() else {
+                    continue;
+                };
+
+                if !context_node.byte_range().contains(&pos) || seen.contains(&context_node.id()) {
+                    continue;
+                }
+
+                let end = query
+                    .context_end_capture
+                    .and_then(|end_capture| mat.nodes_for_capture(end_capture).last());
+
+                seen.insert(context_node.id());
+
+                let start_byte = context_node.start_byte();
+                let end_byte = end.map(|node| node.start_byte());
+                let len = context_node.byte_range().len();
+
+                lines.push((
+                    ContextHeaderLine {
+                        start_byte,
+                        end_byte,
+                    },
+                    len,
+                ));
+            }
+        }
+
+        lines.sort_by_key(|(line, len)| (line.start_byte, std::cmp::Reverse(*len)));
+        lines.dedup_by(|x, p| {
+            let is_same_line = x.0.start_byte == p.0.start_byte;
+
+            if is_same_line {
+                *p = x.clone();
+            }
+
+            is_same_line
+        });
+
+        lines.into_iter().map(|(x, _)| x).collect()
+    }
+}
+
+#[derive(Clone)]
+pub struct ContextHeaderLine {
+    pub start_byte: u32,
+    /// if not end byte then header is a one line
+    pub end_byte: Option<u32>,
 }
 
 pub type Highlighter<'a> = highlighter::Highlighter<'a, 'a, Loader>;
@@ -1220,6 +1335,23 @@ impl RainbowQuery {
             bracket_capture: query.get_capture("rainbow.bracket"),
             query,
         })
+    }
+}
+
+#[derive(Debug)]
+pub struct ContextQuery {
+    query: Query,
+    context_capture: Option<Capture>,
+    context_end_capture: Option<Capture>,
+}
+
+impl ContextQuery {
+    pub fn new(query: Query) -> Self {
+        ContextQuery {
+            context_capture: query.get_capture("context"),
+            context_end_capture: query.get_capture("capture.end"),
+            query,
+        }
     }
 }
 
