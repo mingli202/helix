@@ -44,6 +44,7 @@ pub struct LanguageData {
     textobject_query: OnceLock<Option<TextObjectQuery>>,
     tag_query: OnceLock<Option<TagQuery>>,
     rainbow_query: OnceLock<Option<RainbowQuery>>,
+    context_query: OnceLock<Option<ContextQuery>>,
 }
 
 impl LanguageData {
@@ -55,6 +56,7 @@ impl LanguageData {
             textobject_query: OnceLock::new(),
             tag_query: OnceLock::new(),
             rainbow_query: OnceLock::new(),
+            context_query: OnceLock::new(),
         }
     }
 
@@ -222,6 +224,37 @@ impl LanguageData {
             .get_or_init(|| {
                 let grammar = self.syntax_config(loader)?.grammar;
                 Self::compile_rainbow_query(grammar, &self.config)
+                    .map_err(|err| {
+                        log::error!("{err}");
+                    })
+                    .ok()
+                    .flatten()
+            })
+            .as_ref()
+    }
+
+    /// Compiles the context.scm query for a language.
+    pub fn compile_context_query(
+        grammar: Grammar,
+        config: &LanguageConfiguration,
+    ) -> Result<Option<ContextQuery>> {
+        let name = &config.language_id;
+        let text = read_query(name, "context.scm");
+        if text.is_empty() {
+            return Ok(None);
+        }
+        let query = Query::new(grammar, &text, |_, predicate| {
+            Err(InvalidPredicateError::unknown(predicate))
+        })
+        .with_context(|| format!("Failed to compile context.scm queries for '{name}'"))?;
+        Ok(Some(ContextQuery::new(query)))
+    }
+
+    fn context_query(&self, loader: &Loader) -> Option<&ContextQuery> {
+        self.context_query
+            .get_or_init(|| {
+                let grammar = self.syntax_config(loader)?.grammar;
+                Self::compile_context_query(grammar, &self.config)
                     .map_err(|err| {
                         log::error!("{err}");
                     })
@@ -422,6 +455,10 @@ impl Loader {
 
     fn rainbow_query(&self, lang: Language) -> Option<&RainbowQuery> {
         self.language(lang).rainbow_query(self)
+    }
+
+    fn context_query(&self, lang: Language) -> Option<&ContextQuery> {
+        self.language(lang).context_query(self)
     }
 
     pub fn language_server_configs(&self) -> &HashMap<String, LanguageServerConfiguration> {
@@ -726,6 +763,104 @@ impl Syntax {
 
         OverlayHighlights::Heterogenous { highlights }
     }
+
+    /// returns the context lines
+    pub fn context_lines(
+        &self,
+        source: RopeSlice,
+        loader: &Loader,
+        pos: u32,
+    ) -> Vec<ContextHeaderLine> {
+        let mut lines = vec![];
+
+        for layer in self.layers_for_byte_range(pos, pos) {
+            let layer = self.layer(layer);
+            let Some(query) = loader.context_query(layer.language) else {
+                continue;
+            };
+            let Some(tree) = layer.tree() else {
+                continue;
+            };
+
+            let root = tree.root_node();
+
+            lines.append(&mut execute_context_query_for_node(
+                pos, query, root, source,
+            ));
+        }
+
+        lines.sort_by_key(|(line, len)| (line.start_line, std::cmp::Reverse(*len)));
+        lines.dedup_by(|x, p| {
+            let is_same_line = x.0.start_line == p.0.start_line;
+
+            if is_same_line {
+                *p = x.clone();
+            }
+
+            is_same_line
+        });
+
+        lines.into_iter().map(|(x, _)| x).collect()
+    }
+}
+
+fn execute_context_query_for_node(
+    pos: u32,
+    query: &ContextQuery,
+    root: Node,
+    source: RopeSlice,
+) -> Vec<(ContextHeaderLine, usize)> {
+    let mut lines: Vec<(ContextHeaderLine, usize)> = vec![];
+    let Some(context_capture) = query.context_capture else {
+        return lines;
+    };
+
+    let mut cursor = InactiveQueryCursor::new(pos..pos + 1, TREE_SITTER_MATCH_LIMIT).execute_query(
+        &query.query,
+        &root,
+        RopeInput::new(source),
+    );
+
+    let mut seen = HashSet::default();
+
+    while let Some(mat) = cursor.next_match() {
+        let Some(context_node) = mat.nodes_for_capture(context_capture).last() else {
+            continue;
+        };
+
+        if !context_node.byte_range().contains(&pos) || seen.contains(&context_node.id()) {
+            continue;
+        }
+
+        let end = query
+            .context_end_capture
+            .and_then(|end_capture| mat.nodes_for_capture(end_capture).last());
+
+        seen.insert(context_node.id());
+
+        let start_byte = context_node.start_byte();
+        let end_line = end.map(|node| source.byte_to_line(node.start_byte() as usize));
+
+        let len = context_node.byte_range().len();
+        let start_line = source.byte_to_line(start_byte as usize);
+
+        lines.push((
+            ContextHeaderLine {
+                start_line,
+                end_line,
+            },
+            len,
+        ));
+    }
+
+    lines
+}
+
+#[derive(Clone)]
+pub struct ContextHeaderLine {
+    pub start_line: usize,
+    /// if not end_line then header is a one line
+    pub end_line: Option<usize>,
 }
 
 pub type Highlighter<'a> = highlighter::Highlighter<'a, 'a, Loader>;
@@ -1223,6 +1358,23 @@ impl RainbowQuery {
     }
 }
 
+#[derive(Debug)]
+pub struct ContextQuery {
+    query: Query,
+    context_capture: Option<Capture>,
+    context_end_capture: Option<Capture>,
+}
+
+impl ContextQuery {
+    pub fn new(query: Query) -> Self {
+        ContextQuery {
+            context_capture: query.get_capture("context"),
+            context_end_capture: query.get_capture("context.end"),
+            query,
+        }
+    }
+}
+
 #[cfg(test)]
 mod test {
     use std::sync::LazyLock;
@@ -1277,6 +1429,120 @@ mod test {
         // The query used in this test case only captures the first line_comment node.
         // Determine if this behavior is intentional in tree-sitter.
         // test("multiple_nodes_grouped", 1..37);
+    }
+
+    /// Returns the text of the context lines (without indentation) for the
+    /// cursor position marked by `|` in `source`.
+    fn context_at_cursor(language: &str, source: &str) -> Vec<String> {
+        let pos = source.find('|').expect("source has a cursor marker");
+        let source = Rope::from(source.replacen('|', "", 1));
+        let language = LOADER.language_for_name(language).unwrap();
+        let syntax = Syntax::new(source.slice(..), language, &LOADER).unwrap();
+
+        syntax
+            .context_lines(source.slice(..), &LOADER, pos as u32)
+            .into_iter()
+            .map(|line| source.line(line.start_line).to_string().trim().to_string())
+            .collect()
+    }
+
+    #[test]
+    fn context_lines_are_ordered_from_outermost_to_innermost() {
+        let context = context_at_cursor(
+            "rust",
+            "mod a {\n    impl B {\n        fn c() {\n            loop {\n                |x;\n            }\n        }\n    }\n}\n",
+        );
+        assert_eq!(context, ["mod a {", "impl B {", "fn c() {", "loop {"]);
+    }
+
+    #[test]
+    fn context_lines_exclude_siblings() {
+        let source = "fn a() {\n    x;\n}\n\nfn b() {\n    |y;\n}\n\nfn c() {\n    z;\n}\n";
+        assert_eq!(context_at_cursor("rust", source), ["fn b() {"]);
+
+        let source = "fn a() {\n    x;\n}\n|\nfn b() {\n    y;\n}\n";
+        assert!(context_at_cursor("rust", source).is_empty());
+    }
+
+    #[test]
+    fn context_lines_include_the_closing_delimiter() {
+        assert_eq!(
+            context_at_cursor("rust", "fn a() {\n    x;\n|}\n"),
+            ["fn a() {"]
+        );
+        assert!(context_at_cursor("rust", "fn a() {\n    x;\n}|\n").is_empty());
+    }
+
+    #[test]
+    fn context_lines_list_each_line_once() {
+        // the `mod`, `fn` and `loop` contexts all start on the first line
+        let source = "mod a { fn b() { loop {\n    if c {\n        |x;\n    }\n} } }\n";
+        assert_eq!(
+            context_at_cursor("rust", source),
+            ["mod a { fn b() { loop {", "if c {"]
+        );
+    }
+
+    #[test]
+    fn context_lines_take_a_byte_position() {
+        let source = format!(
+            "// {}\nfn a() {{\n    x;\n}}\n\nfn b() {{\n    |y;\n}}\n",
+            "漢".repeat(500)
+        );
+        assert_eq!(context_at_cursor("rust", &source), ["fn b() {"]);
+    }
+
+    #[test]
+    fn context_lines_handle_document_edges() {
+        assert!(context_at_cursor("rust", "|").is_empty());
+        assert!(context_at_cursor("rust", "fn a() {\n    x;\n}\n|").is_empty());
+        assert_eq!(
+            context_at_cursor("rust", "|fn a() {\n    x;\n}\n"),
+            ["fn a() {"]
+        );
+    }
+
+    #[test]
+    fn context_lines_include_injections() {
+        let source = "# Title\n\n```rust\nfn a() {\n    |x;\n}\n```\n";
+        assert_eq!(
+            context_at_cursor("markdown", source),
+            ["# Title", "fn a() {"]
+        );
+    }
+
+    #[test]
+    fn context_lines_without_a_query() {
+        assert!(read_query("git-commit", "context.scm").is_empty());
+        assert!(context_at_cursor("git-commit", "subject\n\nbody|\n").is_empty());
+    }
+
+    #[test]
+    fn context_lines_jsx() {
+        let source =
+            "function App() {\n  return (\n    <div>\n      <p>|text</p>\n    </div>\n  );\n}\n";
+        assert_eq!(
+            context_at_cursor("jsx", source),
+            ["function App() {", "<div>", "<p>text</p>"]
+        );
+    }
+
+    #[test]
+    fn context_lines_elixir() {
+        let source = "defmodule A do\n  def b(c) do\n    |c\n  end\nend\n";
+        assert_eq!(
+            context_at_cursor("elixir", source),
+            ["defmodule A do", "def b(c) do"]
+        );
+
+        // module attributes are matched with a predicate
+        let source = "defmodule A do\n  @attr [\n    |1,\n    2\n  ]\nend\n";
+        assert_eq!(
+            context_at_cursor("elixir", source),
+            ["defmodule A do", "@attr ["]
+        );
+        let source = "defmodule A do\n  -foo([\n    |1,\n    2\n  ])\nend\n";
+        assert_eq!(context_at_cursor("elixir", source), ["defmodule A do"]);
     }
 
     #[test]

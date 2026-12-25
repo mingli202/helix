@@ -14,6 +14,7 @@ use crate::{
 };
 
 use helix_core::{
+    char_idx_at_visual_offset,
     diagnostic::NumberOrString,
     graphemes::{next_grapheme_boundary, prev_grapheme_boundary},
     movement::Direction,
@@ -29,6 +30,7 @@ use helix_view::{
     graphics::{Color, CursorKind, Modifier, Rect, Style},
     input::{KeyEvent, MouseButton, MouseEvent, MouseEventKind},
     keyboard::{KeyCode, KeyModifiers},
+    view::ViewPosition,
     Document, Editor, Theme, View, ViewId,
 };
 use std::{mem::take, num::NonZeroUsize, ops, path::PathBuf, rc::Rc};
@@ -216,6 +218,83 @@ impl EditorView {
             theme,
             decorations,
         );
+
+        // render treesitter context header lines
+        if let Some(syntax) = doc.syntax() {
+            let text = doc.text().slice(..);
+            let cursor_pos = doc.selection(view.id).primary().cursor(text);
+
+            let text_fmt = doc.text_format(inner.width, Some(theme));
+
+            // draw over the editor background, themes without a dedicated
+            // style get the same look as the cursorline
+            let style = theme.get("ui.background").patch(
+                theme
+                    .try_get_exact("ui.tscontext")
+                    .unwrap_or_else(|| theme.get("ui.cursorline.primary")),
+            );
+
+            // the view limits scroll off to about half its height
+            // so take the min in case config.scrolloff is big
+            let count_limit = config
+                .scrolloff
+                .min(inner.height.saturating_sub(1) as usize / 2);
+
+            for (row, header_line) in syntax
+                .context_lines(text, &loader, text.char_to_byte(cursor_pos) as u32)
+                .iter()
+                .take(count_limit)
+                .enumerate()
+            {
+                let anchor = text.line_to_char(header_line.start_line);
+
+                // Stop once the line is visible below the headers drawn so far.
+                // Compare visual rows since a wrapped line takes up several.
+                let (row_start, virtual_rows) = char_idx_at_visual_offset(
+                    text,
+                    view_offset.anchor,
+                    (view_offset.vertical_offset + row) as isize,
+                    0,
+                    &text_fmt,
+                    &text_annotations,
+                );
+                if anchor > row_start || (anchor == row_start && virtual_rows == 0) {
+                    break;
+                }
+
+                let row_area = Rect::new(area.x, inner.y + row as u16, area.width, 1);
+                surface.clear_with(row_area, style);
+
+                let mut decorations = DecorationManager::default();
+                if !gutter_overflow {
+                    Self::render_gutter(
+                        editor,
+                        doc,
+                        view,
+                        row_area,
+                        theme,
+                        is_focused & self.terminal_focused,
+                        &mut decorations,
+                    );
+                }
+
+                render_document(
+                    surface,
+                    Rect::new(inner.x, row_area.y, inner.width, 1),
+                    doc,
+                    ViewPosition {
+                        anchor,
+                        vertical_offset: 0,
+                        ..view_offset
+                    },
+                    &TextAnnotations::default(),
+                    Self::doc_syntax_highlighter(doc, anchor, 1, &loader),
+                    Vec::new(),
+                    theme,
+                    decorations,
+                );
+            }
+        }
 
         // if we're not at the edge of the screen, draw a right border
         if viewport.right() != view.area.right() {
