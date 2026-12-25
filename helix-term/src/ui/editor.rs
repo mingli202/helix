@@ -14,6 +14,7 @@ use crate::{
 };
 
 use helix_core::{
+    char_idx_at_visual_offset,
     diagnostic::NumberOrString,
     graphemes::{next_grapheme_boundary, prev_grapheme_boundary},
     movement::Direction,
@@ -223,22 +224,46 @@ impl EditorView {
             let text = doc.text().slice(..);
             let cursor_pos = doc.selection(view.id).primary().cursor(text);
 
-            let mut top_line = text.char_to_line(view_offset.anchor.min(text.len_chars()));
+            let text_fmt = doc.text_format(inner.width, Some(theme));
+
+            // draw over the editor background, themes without a dedicated
+            // style get the same look as the cursorline
+            let style = theme.get("ui.background").patch(
+                theme
+                    .try_get_exact("ui.tscontext")
+                    .unwrap_or_else(|| theme.get("ui.cursorline.primary")),
+            );
+
+            // the view limits scroll off to about half its height
+            // so take the min in case config.scrolloff is big
+            let count_limit = config
+                .scrolloff
+                .min(inner.height.saturating_sub(1) as usize / 2);
 
             for (row, header_line) in syntax
-                .context_lines(text, &loader, cursor_pos as u32)
+                .context_lines(text, &loader, text.char_to_byte(cursor_pos) as u32)
                 .iter()
-                .take(config.scrolloff)
+                .take(count_limit)
                 .enumerate()
             {
-                if header_line.start_line >= top_line {
+                let anchor = text.line_to_char(header_line.start_line);
+
+                // Stop once the line is visible below the headers drawn so far.
+                // Compare visual rows since a wrapped line takes up several.
+                let (row_start, virtual_rows) = char_idx_at_visual_offset(
+                    text,
+                    view_offset.anchor,
+                    (view_offset.vertical_offset + row) as isize,
+                    0,
+                    &text_fmt,
+                    &text_annotations,
+                );
+                if anchor > row_start || (anchor == row_start && virtual_rows == 0) {
                     break;
                 }
-                top_line += 1;
 
-                let anchor = text.line_to_char(header_line.start_line);
                 let row_area = Rect::new(area.x, inner.y + row as u16, area.width, 1);
-                surface.clear_with(row_area, theme.get("ui.tscontext"));
+                surface.clear_with(row_area, style);
 
                 let mut decorations = DecorationManager::default();
                 if !gutter_overflow {
@@ -248,7 +273,7 @@ impl EditorView {
                         view,
                         row_area,
                         theme,
-                        is_focused,
+                        is_focused & self.terminal_focused,
                         &mut decorations,
                     );
                 }
