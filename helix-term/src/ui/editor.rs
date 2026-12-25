@@ -29,6 +29,7 @@ use helix_view::{
     graphics::{Color, CursorKind, Modifier, Rect, Style},
     input::{KeyEvent, MouseButton, MouseEvent, MouseEventKind},
     keyboard::{KeyCode, KeyModifiers},
+    view::ViewPosition,
     Document, Editor, Theme, View, ViewId,
 };
 use std::{mem::take, num::NonZeroUsize, ops, path::PathBuf, rc::Rc};
@@ -216,6 +217,55 @@ impl EditorView {
             theme,
             decorations,
         );
+
+        // render treesitter context header lines
+        if let Some(syntax) = doc.syntax() {
+            let text = doc.text().slice(..);
+            let cursor_pos = doc.selection(view.id).primary().cursor(text);
+
+            let top_line = text.char_to_line(view_offset.anchor.min(text.len_chars()));
+
+            for (row, header_line) in syntax
+                .context_lines(text, &loader, cursor_pos as u32)
+                .iter()
+                .filter(|line| line.start_line < top_line)
+                .take(config.scrolloff)
+                .enumerate()
+            {
+                let anchor = text.line_to_char(header_line.start_line);
+                let row_area = Rect::new(area.x, inner.y + row as u16, area.width, 1);
+                surface.clear_with(row_area, theme.get("ui.background"));
+
+                let mut decorations = DecorationManager::default();
+                if !gutter_overflow {
+                    Self::render_gutter(
+                        editor,
+                        doc,
+                        view,
+                        row_area,
+                        theme,
+                        is_focused,
+                        &mut decorations,
+                    );
+                }
+
+                render_document(
+                    surface,
+                    Rect::new(inner.x, row_area.y, inner.width, 1),
+                    doc,
+                    ViewPosition {
+                        anchor,
+                        vertical_offset: 0,
+                        ..view_offset
+                    },
+                    &TextAnnotations::default(),
+                    Self::doc_syntax_highlighter(doc, anchor, 1, &loader),
+                    Vec::new(),
+                    theme,
+                    decorations,
+                );
+            }
+        }
 
         // if we're not at the edge of the screen, draw a right border
         if viewport.right() != view.area.right() {
