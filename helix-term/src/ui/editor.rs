@@ -223,15 +223,19 @@ impl EditorView {
             let text = doc.text().slice(..);
             let cursor_pos = doc.selection(view.id).primary().cursor(text);
 
-            let top_line = text.char_to_line(view_offset.anchor.min(text.len_chars()));
+            let mut top_line = text.char_to_line(view_offset.anchor.min(text.len_chars()));
 
             for (row, header_line) in syntax
                 .context_lines(text, &loader, cursor_pos as u32)
                 .iter()
-                .filter(|line| line.start_line < top_line)
                 .take(config.scrolloff)
                 .enumerate()
             {
+                if header_line.start_line >= top_line {
+                    break;
+                }
+                top_line += 1;
+
                 let anchor = text.line_to_char(header_line.start_line);
                 let row_area = Rect::new(area.x, inner.y + row as u16, area.width, 1);
                 surface.clear_with(row_area, theme.get("ui.background"));
