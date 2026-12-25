@@ -1431,6 +1431,120 @@ mod test {
         // test("multiple_nodes_grouped", 1..37);
     }
 
+    /// Returns the text of the context lines (without indentation) for the
+    /// cursor position marked by `|` in `source`.
+    fn context_at_cursor(language: &str, source: &str) -> Vec<String> {
+        let pos = source.find('|').expect("source has a cursor marker");
+        let source = Rope::from(source.replacen('|', "", 1));
+        let language = LOADER.language_for_name(language).unwrap();
+        let syntax = Syntax::new(source.slice(..), language, &LOADER).unwrap();
+
+        syntax
+            .context_lines(source.slice(..), &LOADER, pos as u32)
+            .into_iter()
+            .map(|line| source.line(line.start_line).to_string().trim().to_string())
+            .collect()
+    }
+
+    #[test]
+    fn context_lines_are_ordered_from_outermost_to_innermost() {
+        let context = context_at_cursor(
+            "rust",
+            "mod a {\n    impl B {\n        fn c() {\n            loop {\n                |x;\n            }\n        }\n    }\n}\n",
+        );
+        assert_eq!(context, ["mod a {", "impl B {", "fn c() {", "loop {"]);
+    }
+
+    #[test]
+    fn context_lines_exclude_siblings() {
+        let source = "fn a() {\n    x;\n}\n\nfn b() {\n    |y;\n}\n\nfn c() {\n    z;\n}\n";
+        assert_eq!(context_at_cursor("rust", source), ["fn b() {"]);
+
+        let source = "fn a() {\n    x;\n}\n|\nfn b() {\n    y;\n}\n";
+        assert!(context_at_cursor("rust", source).is_empty());
+    }
+
+    #[test]
+    fn context_lines_include_the_closing_delimiter() {
+        assert_eq!(
+            context_at_cursor("rust", "fn a() {\n    x;\n|}\n"),
+            ["fn a() {"]
+        );
+        assert!(context_at_cursor("rust", "fn a() {\n    x;\n}|\n").is_empty());
+    }
+
+    #[test]
+    fn context_lines_list_each_line_once() {
+        // the `mod`, `fn` and `loop` contexts all start on the first line
+        let source = "mod a { fn b() { loop {\n    if c {\n        |x;\n    }\n} } }\n";
+        assert_eq!(
+            context_at_cursor("rust", source),
+            ["mod a { fn b() { loop {", "if c {"]
+        );
+    }
+
+    #[test]
+    fn context_lines_take_a_byte_position() {
+        let source = format!(
+            "// {}\nfn a() {{\n    x;\n}}\n\nfn b() {{\n    |y;\n}}\n",
+            "漢".repeat(500)
+        );
+        assert_eq!(context_at_cursor("rust", &source), ["fn b() {"]);
+    }
+
+    #[test]
+    fn context_lines_handle_document_edges() {
+        assert!(context_at_cursor("rust", "|").is_empty());
+        assert!(context_at_cursor("rust", "fn a() {\n    x;\n}\n|").is_empty());
+        assert_eq!(
+            context_at_cursor("rust", "|fn a() {\n    x;\n}\n"),
+            ["fn a() {"]
+        );
+    }
+
+    #[test]
+    fn context_lines_include_injections() {
+        let source = "# Title\n\n```rust\nfn a() {\n    |x;\n}\n```\n";
+        assert_eq!(
+            context_at_cursor("markdown", source),
+            ["# Title", "fn a() {"]
+        );
+    }
+
+    #[test]
+    fn context_lines_without_a_query() {
+        assert!(read_query("git-commit", "context.scm").is_empty());
+        assert!(context_at_cursor("git-commit", "subject\n\nbody|\n").is_empty());
+    }
+
+    #[test]
+    fn context_lines_jsx() {
+        let source =
+            "function App() {\n  return (\n    <div>\n      <p>|text</p>\n    </div>\n  );\n}\n";
+        assert_eq!(
+            context_at_cursor("jsx", source),
+            ["function App() {", "<div>", "<p>text</p>"]
+        );
+    }
+
+    #[test]
+    fn context_lines_elixir() {
+        let source = "defmodule A do\n  def b(c) do\n    |c\n  end\nend\n";
+        assert_eq!(
+            context_at_cursor("elixir", source),
+            ["defmodule A do", "def b(c) do"]
+        );
+
+        // module attributes are matched with a predicate
+        let source = "defmodule A do\n  @attr [\n    |1,\n    2\n  ]\nend\n";
+        assert_eq!(
+            context_at_cursor("elixir", source),
+            ["defmodule A do", "@attr ["]
+        );
+        let source = "defmodule A do\n  -foo([\n    |1,\n    2\n  ])\nend\n";
+        assert_eq!(context_at_cursor("elixir", source), ["defmodule A do"]);
+    }
+
     #[test]
     fn test_input_edits() {
         use tree_sitter::{InputEdit, Point};
