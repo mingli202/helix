@@ -80,8 +80,8 @@ warning = "yellow"
 "ui.cursorline.primary" = { bg = "bg1" }
 "ui.help" = { fg = "grey1", bg = "bg0" }
 "ui.highlight" = { bg = "bg2" }
-"ui.linenr" = "bg3"
-"ui.linenr.selected" = "grey1"
+"ui.linenr" = "grey1"
+"ui.linenr.selected" = "grey2"
 "ui.menu" = { fg = "fg1", bg = "bg2" }
 "ui.menu.scroll" = { fg = "grey0", bg = "bg1" }
 "ui.menu.selected" = { fg = "bg2", bg = "grey2" }
@@ -104,6 +104,7 @@ warning = "yellow"
 "ui.virtual.jump-label" = "grey2"
 "ui.virtual.ruler" = { bg = "bg1" }
 "ui.window" = { fg = "bg3" }
+"ui.tscontext" = { bg = "bg2" }
 
 [palette]
 fg0 = "#d4be98"

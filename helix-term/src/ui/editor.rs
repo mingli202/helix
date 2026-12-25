@@ -238,7 +238,7 @@ impl EditorView {
 
                 let anchor = text.line_to_char(header_line.start_line);
                 let row_area = Rect::new(area.x, inner.y + row as u16, area.width, 1);
-                surface.clear_with(row_area, theme.get("ui.background"));
+                surface.clear_with(row_area, theme.get("ui.tscontext"));
 
                 let mut decorations = DecorationManager::default();
                 if !gutter_overflow {
