@@ -330,8 +330,8 @@ Displays documentation for item under cursor. Remapping currently not supported.
 
 | Key      | Description |
 | ----     | ----------- |
-| `Ctrl-u` | Scroll up   |
-| `Ctrl-d` | Scroll down |
+| `Ctrl-b` | Scroll up   |
+| `Ctrl-f` | Scroll down |
 
 ##### Completion Menu
 
