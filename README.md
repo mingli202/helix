@@ -6,6 +6,9 @@ wish it had. This is helix with features that I want but the team might not. It 
 - Another way reading diagnostics: diagnostics are shown in a hover popup rather than the built-in
   inline diagnostics. The maintainer said they didn't want other ways of displaying diagnostics
   [link](https://github.com/helix-editor/helix/issues/10498#issuecomment-2061867558).
+  <img src="./diagnostics-hover.png" alt="Diagnostics hover" witdh="100%">
+- Treesitter context like [nvim-treesitter-context](https://github.com/nvim-treesitter/nvim-treesitter-context)
+  <img src="./context-header-lines.png" alt="Context header" witdh="100%">
 - Keymaps for create/deleting/renaming files and moving around in the explorer picker (finally the
   explorer is usable). It's still in discussion how we would want to allow for custom remaps in the
   config file since it's not a scriptable language [#5505](https://github.com/helix-editor/helix/issues/5505).
