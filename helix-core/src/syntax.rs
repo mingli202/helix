@@ -771,14 +771,11 @@ impl Syntax {
         loader: &Loader,
         pos: u32,
     ) -> Vec<ContextHeaderLine> {
-        let mut lines: Vec<(ContextHeaderLine, usize)> = vec![];
+        let mut lines = vec![];
 
         for layer in self.layers_for_byte_range(pos, pos) {
             let layer = self.layer(layer);
             let Some(query) = loader.context_query(layer.language) else {
-                continue;
-            };
-            let Some(context_capture) = query.context_capture else {
                 continue;
             };
             let Some(tree) = layer.tree() else {
@@ -787,43 +784,14 @@ impl Syntax {
 
             let root = tree.root_node();
 
-            let mut cursor = InactiveQueryCursor::new(pos..pos + 1, TREE_SITTER_MATCH_LIMIT)
-                .execute_query(&query.query, &root, RopeInput::new(source));
-
-            let mut seen = HashSet::default();
-
-            while let Some(mat) = cursor.next_match() {
-                let Some(context_node) = mat.nodes_for_capture(context_capture).last() else {
-                    continue;
-                };
-
-                if !context_node.byte_range().contains(&pos) || seen.contains(&context_node.id()) {
-                    continue;
-                }
-
-                let end = query
-                    .context_end_capture
-                    .and_then(|end_capture| mat.nodes_for_capture(end_capture).last());
-
-                seen.insert(context_node.id());
-
-                let start_byte = context_node.start_byte();
-                let end_byte = end.map(|node| node.start_byte());
-                let len = context_node.byte_range().len();
-
-                lines.push((
-                    ContextHeaderLine {
-                        start_byte,
-                        end_byte,
-                    },
-                    len,
-                ));
-            }
+            lines.append(&mut execute_context_query_for_node(
+                pos, query, root, source,
+            ));
         }
 
-        lines.sort_by_key(|(line, len)| (line.start_byte, std::cmp::Reverse(*len)));
+        lines.sort_by_key(|(line, len)| (line.start_line, std::cmp::Reverse(*len)));
         lines.dedup_by(|x, p| {
-            let is_same_line = x.0.start_byte == p.0.start_byte;
+            let is_same_line = x.0.start_line == p.0.start_line;
 
             if is_same_line {
                 *p = x.clone();
@@ -836,11 +804,63 @@ impl Syntax {
     }
 }
 
+fn execute_context_query_for_node(
+    pos: u32,
+    query: &ContextQuery,
+    root: Node,
+    source: RopeSlice,
+) -> Vec<(ContextHeaderLine, usize)> {
+    let mut lines: Vec<(ContextHeaderLine, usize)> = vec![];
+    let Some(context_capture) = query.context_capture else {
+        return lines;
+    };
+
+    let mut cursor = InactiveQueryCursor::new(pos..pos + 1, TREE_SITTER_MATCH_LIMIT).execute_query(
+        &query.query,
+        &root,
+        RopeInput::new(source),
+    );
+
+    let mut seen = HashSet::default();
+
+    while let Some(mat) = cursor.next_match() {
+        let Some(context_node) = mat.nodes_for_capture(context_capture).last() else {
+            continue;
+        };
+
+        if !context_node.byte_range().contains(&pos) || seen.contains(&context_node.id()) {
+            continue;
+        }
+
+        let end = query
+            .context_end_capture
+            .and_then(|end_capture| mat.nodes_for_capture(end_capture).last());
+
+        seen.insert(context_node.id());
+
+        let start_byte = context_node.start_byte();
+        let end_line = end.map(|node| source.byte_to_line(node.start_byte() as usize));
+
+        let len = context_node.byte_range().len();
+        let start_line = source.byte_to_line(start_byte as usize);
+
+        lines.push((
+            ContextHeaderLine {
+                start_line,
+                end_line,
+            },
+            len,
+        ));
+    }
+
+    lines
+}
+
 #[derive(Clone)]
 pub struct ContextHeaderLine {
-    pub start_byte: u32,
-    /// if not end byte then header is a one line
-    pub end_byte: Option<u32>,
+    pub start_line: usize,
+    /// if not end_line then header is a one line
+    pub end_line: Option<usize>,
 }
 
 pub type Highlighter<'a> = highlighter::Highlighter<'a, 'a, Loader>;
@@ -1349,7 +1369,7 @@ impl ContextQuery {
     pub fn new(query: Query) -> Self {
         ContextQuery {
             context_capture: query.get_capture("context"),
-            context_end_capture: query.get_capture("capture.end"),
+            context_end_capture: query.get_capture("context.end"),
             query,
         }
     }
