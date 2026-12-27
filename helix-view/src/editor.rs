@@ -530,6 +530,8 @@ pub enum KittyKeyboardProtocolConfig {
 #[serde(default, rename_all = "kebab-case", deny_unknown_fields)]
 pub struct SmartTabConfig {
     pub enable: bool,
+    /// NOTE: has no effect in this fork, since completion never uses Tab. See
+    /// docs/assumptions/render.md
     pub supersede_menu: bool,
 }
 

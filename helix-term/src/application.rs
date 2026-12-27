@@ -1196,9 +1196,9 @@ impl Application {
                                     let reply = match event {
                                         ui::PromptEvent::Update => return,
                                         ui::PromptEvent::Validate => Some(action.clone()),
-                                        // BUG: Enter and Tab arrive here too, so the server is told
-                                        // that the user dismissed the question. See
-                                        // docs/assumptions/ui.md
+                                        // NOTE: any key that `Menu` does not know arrives here too.
+                                        // The server is told that the user dismissed the question.
+                                        // See docs/assumptions/ui.md
                                         ui::PromptEvent::Abort => None,
                                     };
                                     if let Some(language_server) =

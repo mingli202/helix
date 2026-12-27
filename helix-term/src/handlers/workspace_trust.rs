@@ -84,8 +84,9 @@ fn select(workspace: PathBuf) -> ui::Select<TrustChoice> {
         [TrustChoice::Trust, TrustChoice::Never],
         (),
         move |editor, option, event| {
-            // BUG: Enter on "Trust" arrives here as `Abort`. The workspace stays untrusted without
-            // a message, and is not asked about again in this session. See docs/assumptions/ui.md
+            // NOTE: any key that `Menu` does not know arrives here as `Abort`. The workspace stays
+            // untrusted without a message, and is not asked about again in this session. See
+            // docs/assumptions/ui.md
             if event != ui::PromptEvent::Validate {
                 return;
             }

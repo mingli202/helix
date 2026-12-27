@@ -30,17 +30,15 @@ If you add another kind of input, call `flush_pending_keys` first. In insert mod
 **Confirmed by:** tests `a_control_key_after_a_pending_insert_mapping_runs_its_command`, `escape_after_a_pending_insert_mapping_leaves_insert_mode`, `a_finished_insert_mapping_still_works_after_pending_keys`, `a_key_sequence_after_a_pending_insert_mapping_runs`, `several_pending_insert_keys_are_all_typed`, `a_pending_key_is_typed_before_the_completion_menu_takes_a_key`, `a_pending_key_filters_the_completion_menu`, `a_paste_or_click_keeps_a_pending_insert_key`, `a_special_key_after_a_pending_insert_mapping_runs_with_events`
 
 ## Dialogs, code actions and completion share the keys of `Menu`
-`Select` (`helix-term/src/ui/select.rs`), the code action menu (`helix-term/src/commands/lsp.rs`) and completion are all built on `Menu`. If you change a key in `Menu::handle_event`, check all three. Ctrl-y accepts in all of them. Enter accepts too, except in completion, which turns this off with `accept_on_enter(false)`. There, Enter types a newline, after accepting the highlighted item if there is one.
+`Select` (`helix-term/src/ui/select.rs`), the code action menu (`helix-term/src/commands/lsp.rs`) and completion are all built on `Menu`. If you change a key in `Menu::handle_event`, check all three. Ctrl-y accepts, and Ctrl-n and Ctrl-p move, in all of them. Enter also accepts, and Tab and Shift-Tab also move, except in completion, which turns this off with `use_enter_and_tab(false)`. There, both are normal insert mode keys, after accepting the highlighted item if there is one.
 
-A `Select` treats every key that `Menu` does not know as "cancel", closes, and also passes the key on to the layer below.
+A `Select` treats every key that `Menu` does not know as "cancel", closes, and also passes the key on to the layer below. So removing a key from `Menu` makes it decline dialogs. This happened to Enter and Tab when the fork changed the keys of completion:
 
-**Known bug,** specific to this fork: Tab is such a key, since the fork removed it from `Menu`.
+- "Trust this workspace?" (`helix-term/src/handlers/workspace_trust.rs`) is declined without a message, and Helix does not ask again in this session.
+- Questions from a language server (`ShowMessageRequest` in `helix-term/src/application.rs`) are answered with `null`, which means "dismissed".
+- Code actions close, and the key does whatever it does in normal mode.
 
-- "Trust this workspace?" (`helix-term/src/handlers/workspace_trust.rs`): Tab declines. There is no message, and Helix does not ask again in this session.
-- Questions from a language server (`ShowMessageRequest` in `helix-term/src/application.rs`): Tab answers `null`, which means "dismissed".
-- Code actions: Tab closes the menu and then jumps forward in the jump list.
-
-**Confirmed by:** tests `tab_cancels_a_select_dialog_and_reaches_the_layer_below`, `tab_declines_the_workspace_trust_prompt_for_the_session`, `enter_accepts_the_workspace_trust_prompt`, `ctrl_y_accepts_the_workspace_trust_prompt`, `enter_in_a_dialog_does_not_reach_insert_mode`, `enter_runs_the_highlighted_item_of_a_popup_menu`, `enter_in_a_completion_menu_types_a_newline`, `enter_accepts_a_previewed_completion_and_types_a_newline`; code trace for the `null` reply (`Abort` is the only event that maps to it)
+**Confirmed by:** tests `an_unknown_key_cancels_a_select_dialog_and_reaches_the_layer_below`, `an_unknown_key_declines_the_workspace_trust_prompt_for_the_session`, `tab_moves_through_dialogs_and_code_actions`, `tab_keeps_the_workspace_trust_prompt_open`, `enter_accepts_the_workspace_trust_prompt`, `ctrl_y_accepts_the_workspace_trust_prompt`, `enter_in_a_dialog_does_not_reach_insert_mode`, `enter_runs_the_highlighted_item_of_a_popup_menu`, `enter_in_a_completion_menu_types_a_newline`, `enter_accepts_a_previewed_completion_and_types_a_newline`; code trace for the `null` reply (`Abort` is the only event that maps to it)
 
 ## Explorer keys open their prompt too late for the keys that follow
 **Known bug,** specific to this fork: Ctrl-x (delete), Ctrl-r (rename) and Ctrl-c (new file) in the file explorer open their prompt from a job (`explorer_delete_file`, `explorer_rename` and `explorer_new_file` in `helix-term/src/ui/mod.rs`). Until the job runs, keys still go to the explorer. If you type `<C-x>y<ret>` quickly, or use it in a macro, nothing is deleted. The `y` filters the list, and Enter opens the file that matches.
@@ -85,15 +83,15 @@ If you add an insert mode command that waits for a key, it has the first problem
 
 **Confirmed by:** tests `repeating_an_inserted_register_waits_for_a_key`, `repeating_an_insert_leaves_out_pasted_text`, `repeating_a_key_sequence_runs_only_the_command_that_entered_insert_mode`
 
-## In insert mode, a Ctrl or Alt key without a binding types its letter
-**Known bug:** `insert_mode` in `helix-term/src/ui/editor.rs` uses `KeyEvent::char`, which ignores modifiers. The same is true upstream, but there Enter (accept), Ctrl-d and Ctrl-u (scroll a popup) also have an insert mode binding. This fork's keys do not: Ctrl-y (accept), Ctrl-f and Ctrl-b (scroll a popup). If the menu or popup has just closed, they type `y`, `f` or `b`. Ctrl-y also types a `y` if the menu is open but nothing is highlighted yet.
+## `KeyEvent::char` ignores Ctrl and Alt
+Use `unmodified_char` to decide whether a key is text. `char` returns `n` for Ctrl-n. `insert_mode` in `helix-term/src/ui/editor.rs` used it, so the keys of menus and popups typed their letter when nothing was open to take them, for example Ctrl-n just after the completion menu closed.
 
-Use `unmodified_char` there. Until then, a new key for a menu or popup needs an insert mode binding as well, even if it is `no_op`.
+Ctrl and Alt together still count as text, because Windows terminals send AltGr that way.
 
-**Confirmed by:** tests `control_keys_without_a_binding_type_their_letter`, `accepting_a_completion_without_a_highlighted_item_types_a_letter`
+**Confirmed by:** tests `control_and_alt_keys_without_a_binding_type_nothing`, `accepting_a_completion_without_a_highlighted_item_types_nothing`
 
 ## Dialogs with the same id do not replace each other
-**Known bug:** `Compositor::replace_or_push` in `helix-term/src/compositor.rs` looks for a layer that returns the id from its `id()` method. `Select` has no such method. A second question from a language server is therefore put on top of the first, and one unknown key, like Tab, cancels both, including the one you have not read yet.
+**Known bug:** `Compositor::replace_or_push` in `helix-term/src/compositor.rs` looks for a layer that returns the id from its `id()` method. `Select` has no such method. A second question from a language server is therefore put on top of the first, and one unknown key, like `x`, cancels both, including the one you have not read yet.
 
 Do not just add `id()` to `Select`. The first dialog would then be replaced without running its callback, and its language server would never get an answer.
 

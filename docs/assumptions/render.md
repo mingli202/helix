@@ -168,7 +168,7 @@ In `helix-tui/src/buffer.rs`, `set_spans_truncated`, and `set_string_truncated` 
 
 - File explorer: `book/src/keymap.md` lists `Alt-a`, `Alt-x`, `Alt-r`, `Alt-.` and `Alt-;`. The code (`file_explorer_with_initial_cursor` in `helix-term/src/ui/mod.rs`) uses `Ctrl-c` new, `Ctrl-x` delete, `Ctrl-r` rename, `Ctrl-g` focus the current file and `Ctrl-o` go up. The comments above those functions are outdated too.
 - The book says that `Ctrl-c` closes a picker. In the explorer it asks for a new file name instead, because custom keys win over built-in ones (`Picker::handle_event` in `helix-term/src/ui/picker.rs`).
-- Completion menu: the book says that `Tab` selects the next entry and `Enter` accepts. `Menu` (`helix-term/src/ui/menu.rs`) only accepts with `Ctrl-y` there and moves with the arrow keys and `Ctrl-n`/`Ctrl-p`. `Tab` and `Enter` accept a previewed entry and are then also run as normal insert keys (`EditorView::handle_event`). So the `smart-tab.supersede-menu` option has no effect on completion.
+- Completion menu: the book says that `Tab` selects the next entry and `Enter` accepts. `Menu` (`helix-term/src/ui/menu.rs`) only accepts with `Ctrl-y` there and moves with the arrow keys and `Ctrl-n`/`Ctrl-p`. `Tab` and `Enter` accept a previewed entry and are then also run as normal insert keys (`EditorView::handle_event`). So the `smart-tab.supersede-menu` option has no effect.
 - Statusline: `book/src/editor.md` calls `position` the cursor position. It shows line and line count (`render_position` in `helix-term/src/ui/statusline.rs`), and no element shows the column.
 - `book/src/generated/lang-support.md` lacks the "Treesitter Context" column and the `asm` language. The CI job that runs `cargo xtask docgen` fails on this.
 

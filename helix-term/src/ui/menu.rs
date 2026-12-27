@@ -6,7 +6,7 @@ use tui::{buffer::Buffer as Surface, widgets::Table};
 
 pub use tui::widgets::{Cell, Row};
 
-use helix_view::{editor::SmartTabConfig, graphics::Rect, Editor};
+use helix_view::{graphics::Rect, Editor};
 use tui::layout::Constraint;
 
 pub trait Item: Sync + Send + 'static {
@@ -38,7 +38,7 @@ pub struct Menu<T: Item> {
     viewport: (u16, u16),
     recalculate: bool,
     auto_close: bool,
-    accept_on_enter: bool,
+    use_enter_and_tab: bool,
 }
 
 impl<T: Item> Menu<T> {
@@ -64,7 +64,7 @@ impl<T: Item> Menu<T> {
             viewport: (0, 0),
             recalculate: true,
             auto_close: false,
-            accept_on_enter: true,
+            use_enter_and_tab: true,
         }
     }
 
@@ -138,9 +138,10 @@ impl<T: Item> Menu<T> {
         self
     }
 
-    /// Whether Enter accepts the highlighted item, like Ctrl-y. On by default.
-    pub fn accept_on_enter(mut self, accept_on_enter: bool) -> Self {
-        self.accept_on_enter = accept_on_enter;
+    /// Whether Enter accepts the highlighted item, and Tab and Shift-Tab move to the next and
+    /// previous one. On by default. Ctrl-y, Ctrl-n and Ctrl-p always do the same.
+    pub fn use_enter_and_tab(mut self, use_enter_and_tab: bool) -> Self {
+        self.use_enter_and_tab = use_enter_and_tab;
         self
     }
 
@@ -270,21 +271,7 @@ impl<T: Item + 'static> Component for Menu<T> {
             compositor.pop();
         }));
 
-        // NOTE: this menu no longer uses tab, so `supersede-menu` has no effect on completion. The
-        // book still says that tab cycles through completions and enter accepts them.
-        // See docs/assumptions/render.md.
-        // Ignore tab key when supertab is turned on in order not to interfere
-        // with it. (Is there a better way to do this?)
-        if (event == key!(Tab) || event == shift!(Tab))
-            && cx.editor.config().auto_completion
-            && matches!(
-                cx.editor.config().smart_tab,
-                Some(SmartTabConfig {
-                    enable: true,
-                    supersede_menu: true,
-                })
-            )
-        {
+        if !self.use_enter_and_tab && matches!(event, key!(Enter) | key!(Tab) | shift!(Tab)) {
             return EventResult::Ignored(None);
         }
 
@@ -295,12 +282,12 @@ impl<T: Item + 'static> Component for Menu<T> {
                 return EventResult::Consumed(close_fn);
             }
             // arrow up/ctrl-p/shift-tab prev completion choice (including updating the doc)
-            key!(Up) | ctrl!('p') => {
+            shift!(Tab) | key!(Up) | ctrl!('p') => {
                 self.move_up();
                 (self.callback_fn)(cx.editor, self.selection(), MenuEvent::Update);
                 return EventResult::Consumed(None);
             }
-            key!(Down) | ctrl!('n') => {
+            key!(Tab) | key!(Down) | ctrl!('n') => {
                 // arrow down/ctrl-n/tab advances completion choice (including updating the doc)
                 self.move_down();
                 (self.callback_fn)(cx.editor, self.selection(), MenuEvent::Update);
@@ -320,16 +307,7 @@ impl<T: Item + 'static> Component for Menu<T> {
             }
             // NOTE: completion, code actions and `Select` dialogs share these keys. See
             // docs/assumptions/ui.md
-            ctrl!('y') => {
-                return if self.accept(cx.editor) {
-                    EventResult::Consumed(close_fn)
-                } else {
-                    // BUG: insert mode then types the "y", because Ctrl-y has no binding there.
-                    // Nothing is highlighted until the first Ctrl-n. See docs/assumptions/ui.md
-                    EventResult::Ignored(close_fn)
-                };
-            }
-            key!(Enter) if self.accept_on_enter => {
+            ctrl!('y') | key!(Enter) => {
                 return if self.accept(cx.editor) {
                     EventResult::Consumed(close_fn)
                 } else {
@@ -348,8 +326,7 @@ impl<T: Item + 'static> Component for Menu<T> {
             //
             // typing filters the menu
             // if we run out of options the menu closes itself
-            // BUG: this fork does not use Tab in menus, so it ends up here. In a `Select` dialog it
-            // declines the highlighted choice and then reaches the layer below. See
+            // NOTE: any other key declines a `Select` dialog and then reaches the layer below. See
             // docs/assumptions/ui.md
             _ if self.auto_close => {
                 (self.callback_fn)(cx.editor, self.selection(), MenuEvent::Abort);

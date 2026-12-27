@@ -429,7 +429,7 @@ async fn the_completion_menu_ignores_tab_and_enter() {
         };
         // built like the completion menu
         let mut menu =
-            Menu::new(vec![Item("a"), Item("b")], (), |_, _, _| ()).accept_on_enter(false);
+            Menu::new(vec![Item("a"), Item("b")], (), |_, _, _| ()).use_enter_and_tab(false);
 
         for key in parse_macro("<tab><S-tab><ret>").unwrap() {
             let result = menu.handle_event(&Event::Key(key), &mut cx);

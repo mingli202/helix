@@ -393,34 +393,35 @@ async fn explorer_deletes_a_file_if_the_answer_comes_later() {
 
 // UI-05
 #[tokio::test(flavor = "multi_thread")]
-async fn control_keys_without_a_binding_type_their_letter() {
-    // The fork's keys for accepting and scrolling, with nothing open.
+async fn control_and_alt_keys_without_a_binding_type_nothing() {
+    // The keys of menus and popups, with nothing open.
     let mut scratch = app("", "#[a|]#\n");
-    press(&mut scratch, "i<C-y><C-f><C-b>").await;
-    // BUG: none of these is text.
-    assert_eq!(text(&scratch), "yfba\n");
+    press(&mut scratch, "i<C-y><C-n><C-p><C-f><C-b><A-z>").await;
+    assert_eq!(text(&scratch), "a\n");
+    // Windows terminals send AltGr as Ctrl and Alt.
+    press(&mut scratch, "x<C-A-@>").await;
+    assert_eq!(text(&scratch), "x@a\n");
 }
 
 // UI-05
 #[tokio::test(flavor = "multi_thread")]
-async fn accepting_a_completion_without_a_highlighted_item_types_a_letter() {
+async fn accepting_a_completion_without_a_highlighted_item_types_nothing() {
     let (_dir, file) = completion_dir();
     let mut app = open(&file);
     press(&mut app, OPEN_COMPLETION).await;
     assert!(app.editor.last_completion.is_some());
     press(&mut app, "<C-y>").await;
-    // BUG: no item is highlighted until <C-n>, so <C-y> is typed.
-    assert_eq!(text(&app), "./aly\n");
+    // no item is highlighted until <C-n>
+    assert_eq!(text(&app), "./al\n");
 }
 
 // UI-06
 #[tokio::test(flavor = "multi_thread")]
-async fn tab_cancels_a_select_dialog_and_reaches_the_layer_below() {
+async fn an_unknown_key_cancels_a_select_dialog_and_reaches_the_layer_below() {
     with_compositor(|compositor, cx| {
         for (key, event, consumed) in [
             ("ret", PromptEvent::Validate, true),
-            // BUG: should not decline the highlighted choice.
-            ("tab", PromptEvent::Abort, false),
+            ("x", PromptEvent::Abort, false),
             ("C-y", PromptEvent::Validate, true),
         ] {
             let events = Rc::new(RefCell::new(Vec::new()));
@@ -441,7 +442,7 @@ async fn tab_cancels_a_select_dialog_and_reaches_the_layer_below() {
 async fn enter_runs_the_highlighted_item_of_a_popup_menu() {
     with_compositor(|compositor, cx| {
         // built like the code action menu
-        for (key, runs) in [("ret", true), ("C-y", true), ("tab", false)] {
+        for (key, runs) in [("ret", true), ("C-y", true), ("x", false)] {
             let ran = Rc::new(RefCell::new(false));
             let log = ran.clone();
             let mut menu = Menu::new(vec![Item("fix")], (), move |_, _, event| {
@@ -452,6 +453,51 @@ async fn enter_runs_the_highlighted_item_of_a_popup_menu() {
             assert_eq!(press_in(compositor, cx, key), runs, "{key}");
             assert_eq!(*ran.borrow(), runs, "{key}");
             assert_eq!(compositor.layer_count(), 0, "{key}");
+        }
+    });
+}
+
+// UI-06
+#[tokio::test(flavor = "multi_thread")]
+async fn tab_moves_through_dialogs_and_code_actions() {
+    with_compositor(|compositor, cx| {
+        for (keys, expected) in [
+            (&["tab"][..], "two"),
+            (&["tab", "tab"], "three"),
+            (&["tab", "tab", "tab"], "one"),
+            (&["S-tab"], "three"),
+            (&["tab", "S-tab"], "one"),
+        ] {
+            for dialog in [true, false] {
+                let accepted = Rc::new(RefCell::new(None));
+                let log = accepted.clone();
+                let items = [Item("one"), Item("two"), Item("three")];
+                if dialog {
+                    let select = Select::new("?", items, (), move |_, item: &Item, event| {
+                        if event == PromptEvent::Validate {
+                            *log.borrow_mut() = Some(item.0);
+                        }
+                    });
+                    compositor.push(Box::new(select));
+                } else {
+                    // built like the code action menu
+                    let mut menu =
+                        Menu::new(items.into(), (), move |_, item: Option<&Item>, event| {
+                            if event == PromptEvent::Validate {
+                                *log.borrow_mut() = item.map(|item| item.0);
+                            }
+                        });
+                    menu.move_down();
+                    compositor.push(Box::new(Popup::new("code-action", menu).auto_close(true)));
+                }
+                for key in keys {
+                    assert!(press_in(compositor, cx, key), "{keys:?}");
+                    assert_eq!(compositor.layer_count(), 1, "{keys:?}");
+                }
+                assert!(press_in(compositor, cx, "ret"), "{keys:?}");
+                assert_eq!(*accepted.borrow(), Some(expected), "{keys:?}");
+                assert_eq!(compositor.layer_count(), 0, "{keys:?}");
+            }
         }
     });
 }
@@ -501,12 +547,11 @@ async fn enter_accepts_the_workspace_trust_prompt() {
 
 // UI-06
 #[tokio::test(flavor = "multi_thread")]
-async fn tab_declines_the_workspace_trust_prompt_for_the_session() {
+async fn an_unknown_key_declines_the_workspace_trust_prompt_for_the_session() {
     let (_dir, path) = untrusted_workspace();
     let mut app = app("", "#[|]#\n");
     open_untrusted(&mut app, &path).await;
-    // BUG: should not decline
-    press(&mut app, "<tab>").await;
+    press(&mut app, "x").await;
     assert!(!is_trusted(&app));
     assert!(app.editor.get_status().is_none());
 
@@ -518,6 +563,19 @@ async fn tab_declines_the_workspace_trust_prompt_for_the_session() {
     assert_eq!(file_name(&app), "b.txt");
     let layers = on_main_loop(&mut app, |_, compositor| compositor.layer_count()).await;
     assert_eq!(layers, 1, "asked again");
+}
+
+// UI-06
+#[tokio::test(flavor = "multi_thread")]
+async fn tab_keeps_the_workspace_trust_prompt_open() {
+    let (_dir, path) = untrusted_workspace();
+    let mut app = app("", "#[|]#\n");
+    open_untrusted(&mut app, &path).await;
+    press(&mut app, "<tab><S-tab>").await;
+    let layers = on_main_loop(&mut app, |_, compositor| compositor.layer_count()).await;
+    assert_eq!(layers, 2);
+    press(&mut app, "<ret>").await;
+    assert!(is_trusted(&app));
 }
 
 // UI-06
@@ -650,7 +708,7 @@ async fn a_pending_key_is_typed_before_the_completion_menu_takes_a_key() {
     press(&mut app, OPEN_COMPLETION).await;
     press(&mut app, "j").await;
     // nothing starts with "alj", so typing the `j` closes the menu
-    press(&mut app, "<end>").await;
+    press(&mut app, "<C-n>").await;
     assert_eq!(text(&app), "./alj\n");
     assert!(app.editor.last_completion.is_none());
 }

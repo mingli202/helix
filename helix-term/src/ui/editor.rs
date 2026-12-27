@@ -1092,11 +1092,9 @@ impl EditorView {
         // `Cancelled` is not possible, since `take_cancelled` left nothing to cancel
         if let Some(KeymapResult::NotFound) = self.handle_keymap_event(Mode::Insert, cx, event) {
             if !self.on_next_key(OnKeyCallbackKind::Fallback, cx, event) {
-                // BUG: `char()` ignores Ctrl and Alt, so a key without a binding types its
-                // letter. This fork's Ctrl-y, Ctrl-f and Ctrl-b do that when no menu or
-                // popup takes them. `unmodified_char()` does not have this problem. See
-                // docs/assumptions/ui.md
-                if let Some(ch) = event.char() {
+                // NOTE: not `char()`, which ignores Ctrl and Alt. A key like Ctrl-n would type its
+                // letter when no menu takes it. See docs/assumptions/ui.md
+                if let Some(ch) = event.unmodified_char() {
                     commands::insert::insert_char(cx, ch)
                 }
             }

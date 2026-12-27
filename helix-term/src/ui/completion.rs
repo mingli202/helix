@@ -315,8 +315,8 @@ impl Completion {
             }
         });
 
-        // Enter should type a newline
-        let popup = Popup::new(Self::ID, menu.accept_on_enter(false))
+        // Enter should type a newline, and Tab should run `smart_tab`
+        let popup = Popup::new(Self::ID, menu.use_enter_and_tab(false))
             .with_scrollbar(false)
             .ignore_escape_key(true);
 
