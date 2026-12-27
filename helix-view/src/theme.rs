@@ -340,6 +340,9 @@ fn build_theme_values(
     scopes.reserve(values.len());
     highlights.reserve(values.len());
 
+    // BUG: `rainbow = []` gives the length 0, and `Syntax::rainbow_highlights` divides by it. It
+    // also uses `0..rainbow_length` as indexes, so these must stay the first styles in the theme.
+    // See docs/assumptions/syntax.md
     for (i, style) in values
         .remove("rainbow")
         .and_then(|value| match palette.parse_style_array(value) {
@@ -410,6 +413,9 @@ impl Theme {
         if let Some((red, green, blue)) = Self::decode_rgb_highlight(highlight) {
             Style::new().fg(Color::Rgb(red, green, blue))
         } else {
+            // NOTE: panics if `highlight` comes from a theme with more scopes. The indices belong
+            // to the theme last given to `Editor::set_theme`, don't keep them after a theme change.
+            // See docs/assumptions/render.md.
             self.highlights[highlight.idx()]
         }
     }
@@ -657,6 +663,9 @@ impl TryFrom<Value> for ThemePalette {
         };
 
         let mut palette = HashMap::with_capacity(map.len());
+        // BUG: one bad entry drops the whole palette, and only the log says so. Entries must be
+        // `#hex` or an ANSI index, a color name like "red" is a bad entry.
+        // See docs/assumptions/render.md.
         for (name, value) in map {
             let value = Self::parse_value_as_str(&value)?;
             let color = Self::string_to_rgb(value)?;

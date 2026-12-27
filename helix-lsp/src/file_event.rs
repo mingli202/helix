@@ -140,6 +140,9 @@ impl Handler {
 
                     let mut builder = GlobSetBuilder::new();
                     for watcher in ops.watchers {
+                        // BUG: relative patterns are skipped without a log entry, although
+                        // `Client::initialize` says that they are supported.
+                        // See docs/assumptions/lsp.md.
                         if let lsp::GlobPattern::String(pattern) = watcher.glob_pattern {
                             if let Ok(glob) = GlobBuilder::new(&pattern).build() {
                                 builder.add(glob);

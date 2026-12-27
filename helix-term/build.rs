@@ -4,6 +4,8 @@ const STRICT: bool = true;
 
 fn main() {
     if std::env::var("HELIX_DISABLE_AUTO_GRAMMAR_BUILD").is_err() {
+        // NOTE: this reads the personal languages.toml of whoever builds. It can leave out or
+        // replace parsers. See docs/assumptions/syntax.md
         fetch_grammars(STRICT).expect("Failed to fetch tree-sitter grammars");
         build_grammars(Some(std::env::var("TARGET").unwrap()), STRICT)
             .expect("Failed to compile tree-sitter grammars");

@@ -16,6 +16,8 @@ fn workspace_trust() -> helix_loader::workspace_trust::WorkspaceTrust {
     helix_loader::workspace_trust::WorkspaceTrust::new((&config.editor.workspace_trust).into())
 }
 
+// BUG: book/src/generated/lang-support.md is generated from this and is outdated. Run `cargo xtask
+// docgen` after changing this or languages.toml, only CI checks it. See docs/assumptions/syntax.md
 #[derive(Copy, Clone)]
 pub enum TsFeature {
     Highlight,
@@ -264,6 +266,8 @@ fn languages(selection: Option<HashSet<String>>) -> std::io::Result<()> {
         write!(stdout, "{}", check_binary(formatter))?;
 
         for ts_feat in TsFeature::all() {
+            // BUG: the tick only means that the file can be read. The query may not compile, which
+            // turns the feature off. See docs/assumptions/syntax.md
             match load_runtime_file(&lang.language_id, ts_feat.runtime_filename()).is_ok() {
                 true => write!(stdout, "{}", color(fit("✓"), ColorSpec::BRIGHT_GREEN))?,
                 false => write!(stdout, "{}", color(fit("✘"), ColorSpec::BRIGHT_RED))?,
@@ -437,6 +441,8 @@ fn probe_treesitter_feature(lang: &str, feature: TsFeature) -> std::io::Result<(
     let stdout = std::io::stdout();
     let mut stdout = stdout.lock();
 
+    // BUG: the tick only means that the file can be read. The query may not compile, which turns
+    // the feature off. See docs/assumptions/syntax.md
     let found = match load_runtime_file(lang, feature.runtime_filename()).is_ok() {
         true => "✓".green(),
         false => "✘".red(),

@@ -44,6 +44,8 @@ pub fn increment(selected_text: &str, amount: i64) -> Option<String> {
         let value = i128::from_str_radix(number, radix).ok()?;
         let new_value = value.saturating_add(amount as i128);
 
+        // BUG: `number` has no separators left, so subtracting their count is wrong here. `00_000`
+        // becomes `0_001` and `0___1` panics. See docs/assumptions/text.md
         let format_length = match (value.is_negative(), new_value.is_negative()) {
             (true, false) => number.len() - 1,
             (false, true) => number.len() + 1,

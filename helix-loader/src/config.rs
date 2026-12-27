@@ -33,6 +33,9 @@ pub fn user_lang_config(trust: &WorkspaceTrust) -> Result<toml::Value, toml::de:
         .collect::<Result<Vec<_>, _>>()?
         .into_iter()
         .fold(default_lang_config(), |a, b| {
+            // NOTE: user configs depend on this depth. Deeper tables such as
+            // `language-server.x.config` and `language.indent` are replaced, so setting one key
+            // drops the built-in ones. See docs/assumptions/syntax.md
             crate::merge_toml_values(a, b, 3)
         });
 

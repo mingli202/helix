@@ -29,10 +29,15 @@ pub async fn dispatch(job: impl FnOnce(&mut Editor, &mut Compositor) + Send + 's
 }
 
 pub fn dispatch_blocking(job: impl FnOnce(&mut Editor, &mut Compositor) + Send + 'static) {
+    // NOTE: blocks forever before `Jobs::new`. On the main loop a full queue (1024) cannot drain,
+    // so each further call waits 10 ms and drops its job. See docs/assumptions/events.md.
     let jobs = JOB_QUEUE.wait();
     send_blocking(jobs, Callback::EditorCompositor(Box::new(job)))
 }
 
+// NOTE: `Jobs::finish` runs before a quit without a compositor and silently skips
+// `EditorCompositor`. Do not use it for work that a save depends on. See
+// docs/assumptions/commands.md.
 pub enum Callback {
     EditorCompositor(EditorCompositorCallback),
     Editor(EditorCallback),
@@ -71,6 +76,9 @@ impl Job {
         }
     }
 
+    // NOTE: `:q` and `:bc` finish these jobs without a compositor. `EditorCompositor` callbacks,
+    // and follow-up jobs that are not marked with this too, are then dropped silently. See
+    // docs/assumptions/events.md.
     pub fn wait_before_exiting(mut self) -> Self {
         self.wait = true;
         self
@@ -172,6 +180,9 @@ impl Jobs {
                             // skip callbacks for which we don't have the necessary references
                             _ => None,
                         } {
+                            // NOTE: a follow-up job without `wait_before_exiting` is dropped here.
+                            // In a save chain that means `:wq!` quits without writing the file. See
+                            // docs/assumptions/commands.md.
                             if job.wait {
                                 wait_futures.push(job.future);
                             }

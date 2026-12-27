@@ -627,6 +627,8 @@ impl<T: 'static + Send + Sync, D: 'static + Send + Sync> Picker<T, D> {
                     // retrieve the `Arc<Path>` key. The `path` in scope here is a `&Path` and
                     // we can cheaply clone the key for the preview highlight handler.
                     let (path, preview) = self.preview_cache.get_key_value(path).unwrap();
+                    // BUG: for a file that cannot be highlighted this is always true. Each draw
+                    // sends a request, and each request causes a draw. See docs/assumptions/ui.md
                     if matches!(preview, CachedPreview::Document(doc) if doc.syntax().is_none()) {
                         helix_event::send_blocking(&self.preview_highlight_handler, path.clone());
                     }
@@ -708,6 +710,9 @@ impl<T: 'static + Send + Sync, D: 'static + Send + Sync> Picker<T, D> {
     }
 
     fn render_picker(&mut self, area: Rect, surface: &mut Surface, cx: &mut Context) {
+        // BUG: the only place that fills in the matches. Before the first draw there is no
+        // selection and Enter does nothing, so macros cannot use pickers. See
+        // docs/assumptions/ui.md
         let status = self.matcher.tick(10);
         let snapshot = self.matcher.snapshot();
         if status.changed {
@@ -796,6 +801,8 @@ impl<T: 'static + Send + Sync, D: 'static + Send + Sync> Picker<T, D> {
                 let Some(Constraint::Length(max_width)) = widths.next() else {
                     unreachable!();
                 };
+                // NOTE: `MATCHER` is locked here. A column formatter that calls `fuzzy_match`
+                // freezes the editor. See docs/assumptions/text.md
                 let mut cell = column.format(item.data, &self.editor_data);
                 let width = if column.filter {
                     snapshot.pattern().column_pattern(matcher_index).indices(
@@ -1118,6 +1125,8 @@ impl<I: 'static + Send + Sync, D: 'static + Send + Sync> Component for Picker<I,
                     picker.version.fetch_add(1, atomic::Ordering::Relaxed);
                     Box::new(|compositor: &mut Compositor, _ctx| {
                         // remove the layer
+                        // BUG: if a popup opened over the picker, this removes and stores the
+                        // popup. See docs/assumptions/ui.md
                         compositor.last_picker = compositor.pop();
                     })
                 };
@@ -1224,6 +1233,8 @@ impl<I: 'static + Send + Sync, D: 'static + Send + Sync> Component for Picker<I,
 
     fn required_size(&mut self, (width, height): (u16, u16)) -> Option<(u16, u16)> {
         let (picker_area, _) = self.layout(Rect::new(0, 0, width, height));
+        // NOTE: nothing else sets this, and only `Compositor::push` calls this function. After a
+        // `replace_*` or a resize the value is wrong. See docs/assumptions/ui.md
         self.completion_height = picker_area.height.saturating_sub(4 + self.header_height());
         Some((width, height))
     }

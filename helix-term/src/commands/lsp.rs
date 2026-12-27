@@ -811,6 +811,9 @@ fn code_action_on_save_step(
         return tail;
     };
 
+    // BUG: `tail` is the save itself. The `?` on a missing server and on a failed request below
+    // drop it, so `:w` doesn't write the file. Every early return must go on with the next step or
+    // `tail`. See docs/assumptions/lsp.md.
     let build_request = move |editor: &mut Editor| -> Option<Job> {
         let doc = editor.documents.get(&doc_id)?;
         let version = doc.version();
@@ -954,6 +957,9 @@ impl Display for ApplyEditErrorKind {
     }
 }
 
+// BUG: the callers don't check that the view and document of the request are still focused. A late
+// answer replaces the file you have moved on to and leaves insert mode.
+// See docs/assumptions/lsp.md.
 /// Precondition: `locations` should be non-empty.
 fn goto_impl(editor: &mut Editor, compositor: &mut Compositor, locations: Vec<Location>) {
     let cwdir = helix_stdx::env::current_working_dir();
@@ -1261,6 +1267,9 @@ pub fn rename_symbol(cx: &mut Context) {
                     .rename_symbol(doc.identifier(), pos, input.to_string())
                     .unwrap();
 
+                // BUG: the editor can't answer the server meanwhile. A server that asks for its
+                // configuration during a rename freezes the editor until the timeout.
+                // See docs/assumptions/lsp.md.
                 match block_on(future) {
                     Ok(edits) => {
                         let _ = cx
@@ -1464,6 +1473,9 @@ fn compute_inlay_hints_for_view(
                 None => return,
             };
 
+            // BUG: the document may have changed since the request. Then the hints below are
+            // misplaced, and `inlay_hints_oudated = false` keeps them there.
+            // See docs/assumptions/lsp.md.
             // If we have neither hints nor an LSP, empty the inlay hints since they're now oudated
             let mut hints = match response {
                 Some(hints) if !hints.is_empty() => hints,

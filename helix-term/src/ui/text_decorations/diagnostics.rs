@@ -108,6 +108,9 @@ impl Renderer<'_, '_> {
         }
 
         let text_col = col + self.config.prefix_len + 1;
+        // BUG: `InlineDiagnostics::insert_virtual_lines` in helix-view reserves the rows for this
+        // with the anchor column. This is narrower, so the last row can end up on the next line of
+        // code. See docs/assumptions/render.md.
         let text_fmt = self.config.text_fmt(text_col, self.renderer.viewport.width);
         let annotations = TextAnnotations::default();
         let formatter = DocumentFormatter::new_at_prev_checkpoint(

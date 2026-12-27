@@ -1,9 +1,7 @@
-use futures_util::stream::FuturesUnordered;
 use std::collections::HashSet;
 use std::mem;
 use std::time::Duration;
 use tokio::time::Instant;
-use tokio_stream::StreamExt;
 
 use helix_core::diagnostic::DiagnosticProvider;
 use helix_core::syntax::config::LanguageServerFeature;
@@ -46,8 +44,8 @@ pub(super) fn register_hooks(handlers: &Handlers) {
             .has_language_server_with_feature(LanguageServerFeature::PullDiagnostics)
             && !event.ghost_transaction
         {
-            // Cancel the ongoing request, if present.
-            event.doc.pull_diagnostic_controller.cancel();
+            // Cancel the ongoing requests, if present.
+            event.doc.pull_diagnostic_controllers.clear();
             let document_id = event.doc.id();
             send_blocking(&tx, PullDiagnosticsEvent { document_id });
 
@@ -168,94 +166,86 @@ fn request_document_diagnostics_for_language_servers(
         return;
     };
 
-    let cancel = doc.pull_diagnostic_controller.restart();
+    for server_id in language_servers {
+        let Some(language_server) = doc.language_servers().find(|ls| ls.id() == server_id) else {
+            continue;
+        };
+        let Some(future) = language_server.text_document_diagnostic(
+            doc.identifier(),
+            doc.previous_diagnostic_ids.get(&server_id).cloned(),
+        ) else {
+            continue;
+        };
+        let Some(uri) = doc.uri() else {
+            continue;
+        };
 
-    let mut futures: FuturesUnordered<_> = language_servers
-        .iter()
-        .filter_map(|x| doc.language_servers().find(|y| &y.id() == x))
-        .filter_map(|language_server| {
-            let language_server_id = language_server.id();
-            let future = language_server.text_document_diagnostic(
-                doc.identifier(),
-                doc.previous_diagnostic_ids
-                    .get(&language_server_id)
-                    .cloned(),
-            )?;
+        let identifier = language_server
+            .capabilities()
+            .diagnostic_provider
+            .as_ref()
+            .and_then(|diagnostic_provider| match diagnostic_provider {
+                lsp::DiagnosticServerCapabilities::Options(options) => options.identifier.clone(),
+                lsp::DiagnosticServerCapabilities::RegistrationOptions(options) => {
+                    options.diagnostic_options.identifier.clone()
+                }
+            });
+        let provider = DiagnosticProvider::Lsp {
+            server_id,
+            identifier,
+        };
 
-            let identifier = language_server
-                .capabilities()
-                .diagnostic_provider
-                .as_ref()
-                .and_then(|diagnostic_provider| match diagnostic_provider {
-                    lsp::DiagnosticServerCapabilities::Options(options) => {
-                        options.identifier.clone()
-                    }
-                    lsp::DiagnosticServerCapabilities::RegistrationOptions(options) => {
-                        options.diagnostic_options.identifier.clone()
-                    }
-                });
+        // NOTE: only cancel the previous request to this server. The others may not be asked again
+        // here, and would keep showing old diagnostics. See docs/assumptions/lsp.md.
+        let cancel = doc
+            .pull_diagnostic_controllers
+            .entry(server_id)
+            .or_default()
+            .restart();
 
-            let provider = DiagnosticProvider::Lsp {
-                server_id: language_server_id,
-                identifier,
-            };
-            let uri = doc.uri()?;
-
-            Some(async move {
-                let result = future.await;
-
-                (result, provider, uri)
-            })
-        })
-        .collect();
-
-    if futures.is_empty() {
-        return;
-    }
-
-    tokio::spawn(async move {
-        let mut retry_language_servers = HashSet::new();
-        loop {
-            match cancelable_future(futures.next(), &cancel).await {
-                Some(Some((Ok(result), provider, uri))) => {
+        tokio::spawn(async move {
+            match cancelable_future(future, &cancel).await {
+                Some(Ok(result)) => {
                     job::dispatch(move |editor, _| {
                         handle_pull_diagnostics_response(editor, result, provider, uri, doc_id);
                     })
                     .await;
                 }
-                Some(Some((Err(err), DiagnosticProvider::Lsp { server_id, .. }, _))) => {
-                    let parsed_cancellation_data = if let helix_lsp::Error::Rpc(error) = err {
-                        error.data.and_then(|data| {
+                Some(Err(helix_lsp::Error::Rpc(error))) => {
+                    let retry = error
+                        .data
+                        .and_then(|data| {
                             serde_json::from_value::<lsp::DiagnosticServerCancellationData>(data)
                                 .ok()
                         })
-                    } else {
-                        log::error!("Pull diagnostic request failed: {err}");
-                        continue;
-                    };
-                    if parsed_cancellation_data.is_some_and(|data| data.retrigger_request) {
-                        retry_language_servers.insert(server_id);
+                        .is_some_and(|data| data.retrigger_request);
+                    if !retry {
+                        return;
                     }
+
+                    let delay = tokio::time::sleep(Duration::from_millis(500));
+                    if cancelable_future(delay, &cancel).await.is_none() {
+                        // There is a newer request, or an edit that will send one.
+                        return;
+                    }
+
+                    job::dispatch(move |editor, _| {
+                        if !cancel.is_canceled() {
+                            request_document_diagnostics_for_language_servers(
+                                editor,
+                                doc_id,
+                                HashSet::from([server_id]),
+                            );
+                        }
+                    })
+                    .await;
                 }
-                Some(None) => break,
+                Some(Err(err)) => log::error!("Pull diagnostic request failed: {err}"),
                 // The request was cancelled.
-                None => return,
+                None => (),
             }
-        }
-
-        if !retry_language_servers.is_empty() {
-            tokio::time::sleep(Duration::from_millis(500)).await;
-
-            job::dispatch(move |editor, _| {
-                request_document_diagnostics_for_language_servers(
-                    editor,
-                    doc_id,
-                    retry_language_servers,
-                );
-            })
-            .await;
-        }
-    });
+        });
+    }
 }
 
 pub fn request_all_document_diagnostics_for_language_server(
@@ -296,6 +286,8 @@ fn handle_pull_diagnostics_response(
     match result {
         lsp::DocumentDiagnosticReportResult::Report(report) => {
             let result_id = match report {
+                // BUG: `related_documents` is dropped, although `Client::initialize` says that it
+                // is supported. See docs/assumptions/lsp.md.
                 lsp::DocumentDiagnosticReport::Full(report) => {
                     editor.handle_lsp_diagnostics(
                         &provider,

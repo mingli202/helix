@@ -134,6 +134,8 @@ impl<T: Component> Popup<T> {
             self.position = Some(position);
         }
 
+        // NOTE: false if `Menu` is renamed, moved or wrapped in another component. The compiler
+        // does not notice, only border and colors change. See docs/assumptions/ui.md
         let is_menu = self
             .contents
             .type_name()

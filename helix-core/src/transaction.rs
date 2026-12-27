@@ -340,6 +340,9 @@ impl ChangeSet {
 
     /// Returns true if applied successfully.
     pub fn apply(&self, text: &mut Rope) -> bool {
+        // NOTE: a stale change of equal length passes this check and edits the wrong place. Callers
+        // must compare `doc.version()` before applying a transaction built earlier. See
+        // docs/assumptions/text.md
         if text.len_chars() != self.len {
             return false;
         }
@@ -507,6 +510,9 @@ impl ChangeSet {
             }
             old_pos = old_end;
         }
+        // NOTE: a stored position past the end of the text ends here and crashes the editor on the
+        // next edit. Setters like `Document::set_document_highlights` do not check bounds. See
+        // docs/assumptions/text.md
         let out_of_bounds: Vec<_> = positions.collect();
 
         panic!("Positions {out_of_bounds:?} are out of range for changeset len {old_pos}!",)
@@ -544,6 +550,8 @@ impl ChangeSet {
 
         let mut last = 0;
         for (from, to, tendril) in changes {
+            // NOTE: release builds do not check this. Unsorted changes silently delete the wrong
+            // text. See docs/assumptions/text.md
             // Verify ranges are ordered and not overlapping
             debug_assert!(last <= from);
             // Verify ranges are correct
@@ -700,6 +708,9 @@ impl Transaction {
         Self::from(changeset)
     }
 
+    // NOTE: only appends. The existing operations must already reach the end of the document. On
+    // `Transaction::new(doc)` this inserts at the start and panics when applied to a `Document`.
+    // See docs/assumptions/text.md
     pub fn insert_at_eof(mut self, text: Tendril) -> Transaction {
         self.changes.insert(text);
         self

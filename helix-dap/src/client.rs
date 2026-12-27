@@ -395,6 +395,8 @@ impl Client {
         Ok(())
     }
 
+    // NOTE: also clears `connection_type`. Read it before if you need it afterwards. See
+    // docs/assumptions/events.md.
     pub fn disconnect(
         &mut self,
         args: Option<DisconnectArguments>,

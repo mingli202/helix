@@ -32,6 +32,8 @@ pub fn dap_pos_to_pos(doc: &helix_core::Rope, line: usize, column: usize) -> Opt
     Some(pos)
 }
 
+// BUG: changes the active session, even if the `stopped` event came from another adapter. See
+// docs/assumptions/events.md.
 pub async fn select_thread_id(editor: &mut Editor, thread_id: ThreadId, force: bool) {
     let debugger = debugger!(editor);
 
@@ -134,6 +136,9 @@ pub fn breakpoints_changed(
                 breakpoint.message = dap_breakpoint.message;
                 // TODO: handle breakpoint.message
                 // TODO: verify source matches
+                // BUG: `line` is optional in the protocol. Without it the breakpoint moves to the
+                // first line. Keep the old line instead, like the `changed` event does. See
+                // docs/assumptions/events.md.
                 breakpoint.line = dap_breakpoint.line.unwrap_or(0).saturating_sub(1); // convert to 0-indexing
                                                                                       // TODO: no unwrap
                 breakpoint.column = dap_breakpoint.column;
@@ -303,6 +308,8 @@ impl Editor {
                                     if let Some(i) =
                                         breakpoints.iter().position(|b| b.id == Some(id))
                                     {
+                                        // NOTE: open condition and log prompts keep an index into
+                                        // this list. See docs/assumptions/events.md.
                                         breakpoints.remove(i);
                                     }
                                 }
@@ -378,6 +385,8 @@ impl Editor {
                         // send existing breakpoints
                         for (path, breakpoints) in &mut self.breakpoints {
                             // TODO: call futures in parallel, await all
+                            // BUG: hides that one unsupported condition or log message drops all
+                            // breakpoints of the file. See docs/assumptions/events.md.
                             let _ = breakpoints_changed(debugger, path.clone(), breakpoints);
                         }
                         // TODO: fetch breakpoints (in case we're attaching)
@@ -412,6 +421,9 @@ impl Editor {
                             suspend_debuggee: None,
                         });
 
+                        // BUG: `disconnect` clears `connection_type`, which the restart below
+                        // reads, so restarts fail. If the adapter is gone this can block for 20 s,
+                        // and the client is never removed. See docs/assumptions/events.md.
                         if let Err(err) = debugger.disconnect(disconnect_args).await {
                             self.set_error(format!(
                                 "Cannot disconnect debugger upon terminated event receival {:?}",
@@ -482,6 +494,8 @@ impl Editor {
                     Ok(Request::RunInTerminal(arguments)) => {
                         let config = self.config();
                         let Some(config) = config.terminal.as_ref() else {
+                            // BUG: every early return for a request skips the `reply` below, so the
+                            // adapter waits forever. See docs/assumptions/events.md.
                             self.set_error("No external terminal defined");
                             return true;
                         };
@@ -552,6 +566,9 @@ impl Editor {
                             }
                         };
 
+                        // BUG: adapters may answer only after `configurationDone`, which this main
+                        // loop sends when it handles `initialized`. Waiting here then freezes the
+                        // editor for 20 s. See docs/assumptions/events.md.
                         let relaunch_resp = if let ConnectionType::Launch = arguments.request {
                             client.launch(arguments.configuration).await
                         } else {

@@ -196,6 +196,8 @@ impl Transport {
                 self.id, res.message, res.body, res.request_seq, res.command
             );
 
+            // BUG: drops `res.message`, the text meant for the user, so errors read "None". The
+            // branch for it in `Client::call` is never reached. See docs/assumptions/events.md.
             Err(Error::Other(anyhow::format_err!("{:?}", res.body)))
         }
     }
@@ -270,6 +272,8 @@ impl Transport {
                         error!("Exiting after unexpected error: {err:?}");
                     }
 
+                    // NOTE: one message that cannot be parsed ends the session too, and nobody is
+                    // told. The editor keeps the client as active. See docs/assumptions/events.md.
                     // Close any outstanding requests.
                     for (id, tx) in transport.pending_requests.lock().await.drain() {
                         match tx.send(Err(Error::StreamClosed)).await {

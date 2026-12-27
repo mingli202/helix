@@ -31,6 +31,7 @@ impl<T: Item> Select<T> {
             let option = &option.unwrap();
             callback(editor, option, event)
         })
+        // NOTE: every key that `Menu` does not know cancels the dialog. See docs/assumptions/ui.md
         .auto_close(true);
         // Select the first option by default.
         menu.move_down();

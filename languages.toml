@@ -3736,6 +3736,8 @@ language-servers = ["asm-lsp"]
 name = "gas"
 source = { git = "https://github.com/sirius94/tree-sitter-gas", rev = "5d6c0a0b4d7b6f35913906ba922fe38064a9bede" }
 
+# BUG: the last language with an extension gets its files, so this takes `.asm` from nasm and `.s`
+# from gas. They lose asm-lsp and their comment token. See docs/assumptions/syntax.md
 [[language]]
 name = "asm"
 scope = "source.asm"

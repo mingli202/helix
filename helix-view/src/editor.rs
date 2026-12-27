@@ -489,6 +489,8 @@ impl Config {
     }
 }
 
+// BUG: `deny_unknown_fields` is missing, so misspelled keys are silently ignored.
+// See docs/assumptions/render.md.
 #[derive(Debug, Default, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize, Clone, Copy)]
 #[serde(rename_all = "kebab-case")]
 pub struct BufferPickerConfig {
@@ -528,6 +530,8 @@ pub enum KittyKeyboardProtocolConfig {
 #[serde(default, rename_all = "kebab-case", deny_unknown_fields)]
 pub struct SmartTabConfig {
     pub enable: bool,
+    /// NOTE: has no effect in this fork, since completion never uses Tab. See
+    /// docs/assumptions/render.md
     pub supersede_menu: bool,
 }
 
@@ -872,6 +876,9 @@ impl std::str::FromStr for LineNumber {
     }
 }
 
+// NOTE: add new variants to `from_str` below too, the compiler doesn't ask for it. Without it
+// `gutters = [..]` rejects the name while `gutters.layout = [..]` accepts it.
+// See docs/assumptions/render.md.
 #[derive(Debug, Copy, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum GutterType {
@@ -904,6 +911,8 @@ impl std::str::FromStr for GutterType {
     }
 }
 
+// BUG: `deny_unknown_fields` is missing here, in `WhitespaceRender::Specific` and in
+// `WhitespaceCharacters`, so misspelled keys are silently ignored. See docs/assumptions/render.md.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct WhitespaceConfig {
@@ -1026,6 +1035,8 @@ where
     D: serde::Deserializer<'de>,
 {
     #[derive(Deserialize, Serialize)]
+    // BUG: `deny_unknown_fields` doesn't reach into `AutoSave`, which lacks it. `focus_lost = true`
+    // (should be `focus-lost`) is accepted and never saves. See docs/assumptions/render.md.
     #[serde(untagged, deny_unknown_fields, rename_all = "kebab-case")]
     enum AutoSaveToml {
         EnableFocusLost(bool),
@@ -1065,6 +1076,8 @@ impl Default for WhitespaceCharacters {
     }
 }
 
+// BUG: `deny_unknown_fields` is missing, so misspelled keys are silently ignored.
+// See docs/assumptions/render.md.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "kebab-case")]
 pub struct IndentGuidesConfig {
@@ -1278,8 +1291,12 @@ pub struct Editor {
     pub last_theme: Option<Theme>,
     /// The currently applied editor theme. While previewing a theme, the previewed theme
     /// is set here.
+    // NOTE: only change this with `set_theme`. The syntax loader hands out indices into this theme,
+    // rendering with another one panics or uses the wrong colors. See docs/assumptions/render.md.
     pub theme: Theme,
 
+    // NOTE: this has no document id. If it is not taken when the prompt closes, a later preview
+    // restores it in another buffer and can panic. See docs/assumptions/commands.md.
     /// The primary Selection prior to starting a goto_line_number preview. This is
     /// restored when the preview is aborted, or added to the jumplist when it is
     /// confirmed.
@@ -1301,7 +1318,12 @@ pub struct Editor {
     pub exit_code: i32,
 
     pub config_events: (UnboundedSender<ConfigEvent>, UnboundedReceiver<ConfigEvent>),
+    // NOTE: means that a redraw is already scheduled. Setting it does not cause one, it blocks
+    // later ones. Call `helix_event::request_redraw` instead. See docs/assumptions/events.md.
     pub needs_redraw: bool,
+    // NOTE: this describes `cursor_cache` below. Reading doesn't clear the cache, only
+    // `Application::render` does, so until then `Editor::cursor` ignores cursor movement.
+    // See docs/assumptions/render.md.
     /// Cached position of the cursor calculated during rendering.
     /// The content of `cursor_cache` is returned by `Editor::cursor` if
     /// set to `Some(_)`. The value will be cleared after it's used.
@@ -1563,11 +1585,17 @@ impl Editor {
     }
 
     fn set_theme_impl(&mut self, theme: Theme, preview: ThemeAction) -> anyhow::Result<()> {
+        // NOTE: a new `syntax::Loader` cannot highlight until this function succeeds, because only
+        // this calls `set_scopes`. Returning early leaves all files without highlighting.
+        // See docs/assumptions/render.md.
         // `ui.selection` is the only scope required to be able to render a theme.
         if theme.find_highlight_exact("ui.selection").is_none() {
             bail!("Invalid theme: `ui.selection` required");
         }
 
+        // BUG: definitions of locals are only recorded for scopes the theme had while parsing. Open
+        // documents are not parsed again here, so some locals keep the wrong color until the next
+        // edit. See docs/assumptions/syntax.md
         let scopes = theme.scopes();
         (*self.syn_loader).load().set_scopes(scopes.to_vec());
 
@@ -1641,6 +1669,9 @@ impl Editor {
             fs::rename(old_path, &new_path)?;
         }
 
+        // BUG: if `old_path` is a directory, open files in it keep their old path. The file
+        // explorer updates them itself, but `apply_document_resource_op` (language servers) does
+        // not. See docs/assumptions/document.md.
         if let Some(doc) = self.document_by_path(old_path) {
             self.set_doc_path(doc.id(), &new_path);
         }
@@ -1772,6 +1803,9 @@ impl Editor {
         // text_document_did_close. Since we called `text_document_did_close`
         // we have fully unregistered this document from its LS
         doc.language_servers.clear();
+        // BUG: the git diff base and branch name stay those of the old file, so the gutter and
+        // `:reset-diff-change` use the wrong file. Only `open` and `Document::reload` set them. See
+        // docs/assumptions/document.md.
         doc.set_path(Some(path));
         doc.detect_editor_config();
         self.refresh_doc_language(doc_id)
@@ -1872,6 +1906,9 @@ impl Editor {
             );
         }
 
+        // NOTE: for a server that is already running, no event is sent here. Only `Editor::open`
+        // sends `DocumentDidOpen`, so other callers get no diagnostics, colors or links until an
+        // edit. See docs/assumptions/lsp.md.
         doc.language_servers = language_servers;
     }
 
@@ -1949,6 +1986,8 @@ impl Editor {
                     // Copy `doc.id` into a variable before calling `self.documents.remove`, which requires a mutable
                     // borrow, invalidating direct access to `doc.id`.
                     let id = doc.id;
+                    // NOTE: a save of this document may still be pending. `flush_writes` then
+                    // panics, for example on `:q`. See docs/assumptions/document.md.
                     self.documents.remove(&id);
 
                     // Remove the scratch buffer from any jumplists
@@ -1971,6 +2010,8 @@ impl Editor {
 
                 self.replace_document_in_view(view_id, id);
 
+                // BUG: `id` is the document that gained focus, and may be the same as before. All
+                // other places send the one that lost it. See docs/assumptions/events.md.
                 dispatch(DocumentFocusLost {
                     editor: self,
                     doc: id,
@@ -2107,6 +2148,9 @@ impl Editor {
             let id = self.new_document(doc);
             self.launch_language_servers(id);
 
+            // NOTE: the document is not in a view yet. The focused view shows another document, or
+            // does not exist at startup, so hooks must not use `current!`. See
+            // docs/assumptions/events.md.
             helix_event::dispatch(DocumentDidOpen {
                 editor: self,
                 doc: id,
@@ -2240,6 +2284,9 @@ impl Editor {
             .send(stream::once(Box::pin(future)))
             .map_err(|err| anyhow!("failed to send save event: {}", err))?;
 
+        // NOTE: nothing is written yet, the future only runs in `wait_event` or `flush_writes`. To
+        // use the file right after `:w`, call `block_try_flush_writes` first. See
+        // docs/assumptions/events.md.
         self.write_count += 1;
 
         Ok(())
@@ -2326,6 +2373,8 @@ impl Editor {
         self.documents.values_mut()
     }
 
+    // NOTE: symlinks are not resolved. A file opened through a link and directly has two buffers.
+    // See docs/assumptions/text.md
     pub fn document_by_path<P: AsRef<Path>>(&self, path: P) -> Option<&Document> {
         self.documents()
             .find(|doc| doc.path().is_some_and(|p| p == path.as_ref()))
@@ -2478,6 +2527,9 @@ impl Editor {
         }
     }
 
+    // BUG: `Application::handle_document_write` handles the same saves but also sets the new path.
+    // This does not, so `:wq other` leaves a second split on the old path, marked as unmodified.
+    // See docs/assumptions/events.md.
     pub async fn flush_writes(&mut self) -> anyhow::Result<()> {
         while self.write_count > 0 {
             if let Some(save_event) = self.save_queue.next().await {
@@ -2487,10 +2539,16 @@ impl Editor {
                     Ok(event) => event,
                     Err(err) => {
                         self.set_error(err.to_string());
+                        // NOTE: saves that are still queued only run when polled. At exit
+                        // `Application::close` calls this once, so a failed save drops the ones
+                        // after it. See docs/assumptions/events.md.
                         bail!(err);
                     }
                 };
 
+                // BUG: panics if the document is gone. `switch` can remove an empty scratch buffer
+                // while its save is pending. `Application::handle_document_write` only logs. See
+                // docs/assumptions/document.md.
                 let doc = doc_mut!(self, &save_event.doc_id);
                 doc.set_last_saved_revision(save_event.revision, save_event.save_time);
             }
@@ -2507,6 +2565,9 @@ impl Editor {
             return;
         }
 
+        // BUG: does not send `OnModeSwitch`, only key commands do. After a click on another split
+        // the inline diagnostics stay hidden and a delayed auto-save stays pending. See
+        // docs/assumptions/events.md.
         self.mode = Mode::Normal;
         let (view, doc) = current!(self);
 
@@ -2584,6 +2645,8 @@ impl Editor {
                 doc: old_doc_id,
             });
         }
+        // NOTE: works only if `view_id` is the focused view. Otherwise the selection goes to the
+        // wrong document, and panics if that one is shorter. See docs/assumptions/document.md.
         let (view, doc) = current!(self);
         doc.set_selection(view_id, selection);
         view.ensure_cursor_in_view_center(doc, self.config.load().scrolloff);
@@ -2632,6 +2695,8 @@ pub struct CursorCache(Cell<Option<Option<Position>>>);
 
 impl CursorCache {
     pub fn get(&self, view: &View, doc: &Document) -> Option<Position> {
+        // NOTE: stale if the cursor or view moved since the last call. Only `Application::render`
+        // resets this, at the end of a frame. See docs/assumptions/render.md.
         if let Some(pos) = self.0.get() {
             return pos;
         }

@@ -139,6 +139,8 @@ impl Application {
         let editor_view = Box::new(ui::EditorView::new(Keymaps::new(keys)));
         compositor.push(editor_view);
 
+        // NOTE: keep this before the first `editor.open`. Hooks queue jobs, and queueing a job
+        // blocks forever while there is no `Jobs`. See docs/assumptions/events.md.
         let jobs = Jobs::new();
 
         if args.load_tutor {
@@ -378,8 +380,13 @@ impl Application {
         let old_editor_config = self.editor.config();
 
         match config_event {
+            // NOTE: reloads everything from disk and drops what `:set`, `:toggle`, `:theme` and
+            // `:set-language` changed. Do not send `Refresh` for a small change. See
+            // docs/assumptions/commands.md.
             ConfigEvent::Refresh => self.refresh_config(),
 
+            // NOTE: this replaces the whole editor config. Two updates made from the same old copy
+            // lose the first change. See docs/assumptions/commands.md.
             // Since only the Application can make changes to Editor's config,
             // the Editor must send up a new copy of a modified config so that
             // the Application can apply it.
@@ -414,6 +421,9 @@ impl Application {
         }
     }
 
+    // NOTE: only stores the new config. Everything copied out of it is updated afterwards by
+    // `handle_config_events`, so go through that instead of calling this directly.
+    // See docs/assumptions/render.md.
     fn refresh_config(&mut self) {
         let mut refresh_config = || -> Result<(), Error> {
             let default_config = Config::load_default()
@@ -439,8 +449,14 @@ impl Application {
             // Re-parse any open documents with the new language config.
             let lang_loader = self.editor.syn_loader.load();
             for document in self.editor.documents.values_mut() {
+                // BUG: `indent_style` and `line_ending` are copies that only
+                // `detect_indent_and_line_ending` updates, so a changed `indent_size` applies to
+                // tabs but not to `>`. See docs/assumptions/document.md.
                 // Re-detect .editorconfig
                 document.detect_editor_config();
+                // BUG: this changes the list of servers but doesn't call
+                // `refresh_language_servers`. Removed servers get no `didClose`. It also undoes
+                // `:set-language`. See docs/assumptions/lsp.md.
                 document.detect_language(&lang_loader);
                 let diagnostics = Editor::doc_diagnostics(
                     &self.editor.language_servers,
@@ -473,6 +489,8 @@ impl Application {
         terminal: &mut Terminal,
         mode: Option<theme::Mode>,
     ) {
+        // NOTE: `theme` in commands/typed.rs has its own copy of this check, without the backend
+        // part. See docs/assumptions/render.md.
         let true_color = terminal.backend().supports_true_color()
             || config.editor.true_color
             || crate::true_color();
@@ -502,6 +520,8 @@ impl Application {
                     })
             })
             .unwrap_or_else(|| editor.theme_loader.default_theme(true_color));
+        // BUG: this fails for a theme without `ui.selection`, and nobody is told. The language
+        // loader then has no scopes, so no file is highlighted. See docs/assumptions/render.md.
         let _ = editor.set_theme(theme);
     }
 
@@ -562,6 +582,9 @@ impl Application {
 
                 self.render().await;
             }
+            // BUG: this is only half of a reload. Gutters, auto pairs, inlay hints and the
+            // `ConfigDidChange` hooks keep the old values; `handle_config_events` updates them.
+            // See docs/assumptions/render.md.
             signal::SIGUSR1 => {
                 self.refresh_config();
                 self.render().await;
@@ -647,6 +670,9 @@ impl Application {
             Size::HumanReadable(size, SUFFIX[i])
         };
 
+        // NOTE: anything done here after a save must also be done in `Editor::flush_writes`, which
+        // handles the saves of `:wq` and `:q`. It does not set the path. See
+        // docs/assumptions/events.md.
         self.editor
             .set_doc_path(doc_save_event.doc_id, &doc_save_event.path);
         // TODO: fix being overwritten by lsp
@@ -732,6 +758,9 @@ impl Application {
                 let config = self.config.load();
                 let mode = mode.into();
                 let mode_changed = self.theme_mode.as_ref().is_none_or(|m| m != &mode);
+                // BUG: the new mode is thrown away if the current theme is not adaptive. A later
+                // config reload to an adaptive theme then uses the old mode from `self.theme_mode`.
+                // See docs/assumptions/render.md.
                 if mode_changed && config.theme.as_ref().is_some_and(|t| t.is_adaptive()) {
                     self.theme_mode = Some(mode);
                     Self::load_configured_theme(
@@ -893,6 +922,8 @@ impl Application {
                                             server_id,
                                         );
                                     }
+                                    // BUG: also clears a message that has nothing to do with the
+                                    // progress. See docs/assumptions/lsp.md.
                                     self.editor.clear_status();
 
                                     // we want to render to clear any leftover spinners or messages
@@ -944,6 +975,9 @@ impl Application {
                             }
                         }
                     }
+                    // BUG: while a prompt is open this also drops the end of a progress. The
+                    // spinner then never stops and diagnostics are not pulled again.
+                    // See docs/assumptions/lsp.md.
                     Notification::ProgressMessage(_params) => {
                         // do nothing
                     }
@@ -952,6 +986,9 @@ impl Application {
                             format!("Language server exited: {}", language_server!().name());
                         self.editor.set_status(status);
 
+                        // NOTE: this cleanup doesn't run for `:lsp-stop` and `:lsp-restart`. They
+                        // remove the client first, so `language_server!()` above returns.
+                        // See docs/assumptions/lsp.md.
                         // LSPs may produce diagnostics for files that haven't been opened in helix,
                         // we need to clear those and remove the entries from the list if this leads to
                         // an empty diagnostic list for said files
@@ -973,6 +1010,9 @@ impl Application {
                             server_id,
                         });
 
+                        // BUG: open documents keep the dead client, so requests wait for the full
+                        // timeout. If you detach it, do so after the event above: its hooks skip
+                        // documents without the server. See docs/assumptions/lsp.md.
                         // Remove the language server from the registry.
                         self.editor.language_servers.remove_by_id(server_id);
                     }
@@ -1129,6 +1169,8 @@ impl Application {
                     }
                     Ok(MethodCall::ShowDocument(params)) => {
                         let language_server = language_server!();
+                        // BUG: panics if the server isn't initialized. Check it first, as in
+                        // `ApplyWorkspaceEdit`. See docs/assumptions/lsp.md.
                         let offset_encoding = language_server.offset_encoding();
 
                         let result = self.handle_show_document(params, offset_encoding);
@@ -1154,6 +1196,9 @@ impl Application {
                                     let reply = match event {
                                         ui::PromptEvent::Update => return,
                                         ui::PromptEvent::Validate => Some(action.clone()),
+                                        // NOTE: any key that `Menu` does not know arrives here too.
+                                        // The server is told that the user dismissed the question.
+                                        // See docs/assumptions/ui.md
                                         ui::PromptEvent::Abort => None,
                                     };
                                     if let Some(language_server) =
@@ -1170,6 +1215,9 @@ impl Application {
                                     }
                                 },
                             );
+                            // BUG: `Select` has no `id()`, so a second question goes on top of the
+                            // first, and one unknown key cancels both. If you add an `id()`, the
+                            // replaced question is never answered. See docs/assumptions/ui.md
                             self.compositor
                                 .replace_or_push("lsp-show-message-request", select);
                             // Avoid sending a reply. The `Select` callback above sends the reply.
@@ -1359,6 +1407,8 @@ impl Application {
             errs.push(err);
         };
 
+        // NOTE: this stops at the first failed save. The saves queued after it are not written. See
+        // docs/assumptions/events.md.
         if let Err(err) = self.editor.flush_writes().await {
             log::error!("Error writing: {}", err);
             errs.push(err);

@@ -301,6 +301,32 @@ impl Keymaps {
             .is_some_and(|node| node.contains_key(&key))
     }
 
+    /// Forgets the pending keys and returns them.
+    pub fn take_pending(&mut self) -> Vec<KeyEvent> {
+        std::mem::take(&mut self.state)
+    }
+
+    /// Like [`Self::take_pending`], but only if `key` doesn't continue the pending mapping. After
+    /// this, [`Self::get`] handles `key` on its own and never returns [`KeymapResult::Cancelled`].
+    pub fn take_cancelled(&mut self, mode: Mode, key: KeyEvent) -> Vec<KeyEvent> {
+        if self.state.is_empty() {
+            return Vec::new();
+        }
+        let mut keys = self.state.clone();
+        keys.push(key);
+        // Esc always cancels, see `get`
+        let continues = key != key!(Esc)
+            && match &self.sticky {
+                Some(node) => KeyTrie::Node(node.clone()).search(&keys).is_some(),
+                None => self.map()[&mode].search(&keys).is_some(),
+            };
+        if continues {
+            Vec::new()
+        } else {
+            self.take_pending()
+        }
+    }
+
     /// Lookup `key` in the keymap to try and find a command to execute. Escape
     /// key cancels pending keystrokes. If there are no pending keystrokes but a
     /// sticky node is in use, it will be cleared.

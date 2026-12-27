@@ -6,6 +6,9 @@ mod transport;
 
 use arc_swap::ArcSwap;
 pub use client::Client;
+// NOTE: on the main loop this also stops answers to the server. In a loop it can hang forever, even
+// with a timeout: use `tokio::task::unconstrained` or `block_in_place`.
+// See docs/assumptions/lsp.md.
 pub use futures_executor::block_on;
 pub use helix_lsp_types as lsp;
 pub use jsonrpc::Call;
@@ -956,6 +959,8 @@ fn start_client(
             .await;
 
         if let Err(e) = value {
+            // BUG: the client stays registered, so `Registry::get` hands it out forever and never
+            // starts another one. See docs/assumptions/lsp.md.
             log::error!("failed to initialize language server: {}", e);
             return;
         }
@@ -963,12 +968,18 @@ fn start_client(
         // next up, notify<initialized>
         _client.notify::<lsp::notification::Initialized>(lsp::InitializedParams {});
 
+        // BUG: wakes one waiter, the transport. Tasks in `Client::try_add_doc` wait forever, so
+        // their workspace folder is never announced. With another waiter in front, no message is
+        // ever sent. See docs/assumptions/lsp.md.
         initialize_notify.notify_one();
     });
 
     Ok(NewClient(client, incoming))
 }
 
+// NOTE: the last three points are wrong. Without a marker, a `root_dirs` entry gives `workspace`,
+// and the workspace gives `None` if `workspace_is_cwd`, otherwise `workspace`.
+// See docs/assumptions/lsp.md.
 /// Find an LSP workspace of a file using the following mechanism:
 /// * if the file is outside `workspace` return `None`
 /// * start at `file` and search the file tree upward

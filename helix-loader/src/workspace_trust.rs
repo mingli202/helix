@@ -175,6 +175,9 @@ impl WorkspaceTrust {
         }
     }
 
+    // NOTE: the doc below is wrong, only tests may use this. In `hx --grammar build` or `--health`
+    // it would let any cloned repo choose the code that Helix compiles and loads. See
+    // docs/assumptions/syntax.md
     /// A trust state that grants every capability. Use for non-interactive contexts (CLI grammar
     /// build, `hx --health`) where prompting isn't meaningful.
     pub fn fully_trusted() -> Self {

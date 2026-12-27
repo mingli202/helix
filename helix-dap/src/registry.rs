@@ -87,6 +87,8 @@ impl Registry {
         }
     }
 
+    // NOTE: does not end the session. Only `remove_client` drops the connection. See
+    // docs/assumptions/events.md.
     pub fn unset_active_client(&mut self) {
         self.current_client_id = None;
     }

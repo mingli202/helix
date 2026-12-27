@@ -90,6 +90,9 @@ fn request_auto_save(editor: &mut Editor) {
     let options = commands::WriteAllOptions {
         force: false,
         write_scratch: false,
+        // NOTE: do not turn these on. They move the save into a job, and the `Jobs` above is
+        // dropped when this function returns, so nothing would be saved. See
+        // docs/assumptions/events.md.
         auto_format: false,
         code_actions: false,
     };

@@ -301,6 +301,8 @@ impl Editor {
                         options.and_then(|o| o.ignore_if_exists),
                     )?
                 {
+                    // BUG: for a directory, `move_path` does not update the open files in it. Their
+                    // `:w` fails. See docs/assumptions/document.md.
                     self.move_path(from, to)?;
                 }
             }
@@ -321,6 +323,8 @@ impl Editor {
             .find(|doc| doc.uri().is_some_and(|u| u == uri));
 
         if let Some((version, doc)) = version.zip(doc.as_ref()) {
+            // BUG: `doc.version()` is not the version the server has after a completion preview, so
+            // valid diagnostics are dropped here. See docs/assumptions/lsp.md.
             if version != doc.version() {
                 log::info!("Version ({version}) is out of date for {uri:?} (expected ({})), dropping PublishDiagnostic notification", doc.version());
                 return;

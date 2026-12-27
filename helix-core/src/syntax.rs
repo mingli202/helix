@@ -76,6 +76,9 @@ impl LanguageData {
             log::info!("Skipping syntax config for '{name}' because the parser's shared library does not exist");
             return Ok(None);
         };
+        // NOTE: the indent, textobject, tag, rainbow and context queries need this config too. An
+        // error in any of these three files turns off all tree-sitter features of the language. See
+        // docs/assumptions/syntax.md
         let highlight_query_text = read_query(name, "highlights.scm");
         let injection_query_text = read_query(name, "injections.scm");
         let local_query_text = read_query(name, "locals.scm");
@@ -244,6 +247,8 @@ impl LanguageData {
             return Ok(None);
         }
         let query = Query::new(grammar, &text, |_, predicate| {
+            // NOTE: one custom predicate, like `#lua-match?` in a query copied from nvim, disables
+            // the whole context.scm of the language. See docs/assumptions/syntax.md
             Err(InvalidPredicateError::unknown(predicate))
         })
         .with_context(|| format!("Failed to compile context.scm queries for '{name}'"))?;
@@ -299,6 +304,10 @@ fn reconfigure_highlights(config: &SyntaxConfig, recognized_names: &[String]) {
 }
 
 pub fn read_query(lang: &str, query_filename: &str) -> String {
+    // BUG: `; inherits:` is replaced recursively without a check for cycles. A user query which
+    // inherits from its own name overflows the stack and aborts the editor. A space after a comma
+    // in the list leaves a word in the query, which then does not compile. See
+    // docs/assumptions/syntax.md
     tree_house::read_query(lang, |language| {
         helix_loader::grammar::load_runtime_file(language, query_filename).unwrap_or_default()
     })
@@ -330,6 +339,9 @@ impl Loader {
             for file_type in &config.file_types {
                 match file_type {
                     FileType::Extension(extension) => {
+                        // NOTE: if two languages list the same extension or shebang, the last one
+                        // silently wins. So the order in languages.toml matters. See
+                        // docs/assumptions/syntax.md
                         languages_by_extension.insert(extension.clone(), language);
                     }
                     FileType::Glob(glob) => {
@@ -469,6 +481,9 @@ impl Loader {
         self.scopes.load()
     }
 
+    // NOTE: a new `Loader` has no scopes and highlights nothing until this is called. Whoever
+    // stores one in `Editor::syn_loader` has to call `Editor::set_theme` after it.
+    // See docs/assumptions/render.md.
     pub fn set_scopes(&self, scopes: Vec<String>) {
         self.scopes.store(Arc::new(scopes));
 
@@ -482,6 +497,9 @@ impl Loader {
 impl LanguageLoader for Loader {
     fn language_for_marker(&self, marker: InjectionLanguageMarker) -> Option<Language> {
         match marker {
+            // NOTE: this is `(#set! injection.language "name")`. It must be the exact name of a
+            // language, otherwise the injection silently stops. So renaming a language breaks
+            // others. See docs/assumptions/syntax.md
             InjectionLanguageMarker::Name(name) => self.language_for_name(name),
             InjectionLanguageMarker::Match(text) => self.language_for_match(text),
             InjectionLanguageMarker::Filename(text) => {
@@ -552,6 +570,8 @@ pub struct Syntax {
     inner: tree_house::Syntax,
 }
 
+// NOTE: a document which exceeds this once loses its syntax tree for good. `Document::apply_impl`
+// never parses it again. See docs/assumptions/syntax.md
 const PARSE_TIMEOUT: Duration = Duration::from_millis(500); // half a second is pretty generous
 
 impl Syntax {
@@ -742,6 +762,9 @@ impl Syntax {
                     } else {
                         Some(mat.node.clone())
                     },
+                    // BUG: panics if the theme has `rainbow = []`, as the length is 0. This also
+                    // relies on `build_theme_values` to put the rainbow styles first in the theme.
+                    // See docs/assumptions/syntax.md
                     highlight: Highlight::new((scope_stack.len() % rainbow_length) as u32),
                 });
             } else if capture == rainbow_query.bracket_capture {
@@ -1369,6 +1392,9 @@ impl ContextQuery {
     pub fn new(query: Query) -> Self {
         ContextQuery {
             context_capture: query.get_capture("context"),
+            // BUG: `@context.start` and `@context.final` in the copied queries are ignored, and
+            // nothing reads the line of `@context.end`. Editing them in context.scm has no effect.
+            // See docs/assumptions/syntax.md
             context_end_capture: query.get_capture("context.end"),
             query,
         }

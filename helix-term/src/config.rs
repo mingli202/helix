@@ -101,6 +101,9 @@ impl Config {
                     (None, Some(val)) | (Some(val), None) => {
                         val.try_into().map_err(ConfigLoadError::BadConfig)?
                     }
+                    // BUG: lists of the workspace config are appended to the global ones instead of
+                    // replacing them. `shell` becomes `zsh -c bash -c`, for example.
+                    // See docs/assumptions/render.md.
                     (Some(global), Some(local)) => merge_toml_values(global, local, 3)
                         .try_into()
                         .map_err(ConfigLoadError::BadConfig)?,
@@ -140,6 +143,8 @@ impl Config {
     }
 
     pub fn load_default() -> Result<Config, ConfigLoadError> {
+        // BUG: without a global config file this returns before the workspace config is read,
+        // although `load` can handle that case. See docs/assumptions/render.md.
         let global_config =
             fs::read_to_string(helix_loader::config_file()).map_err(ConfigLoadError::Error)?;
         let local_config = fs::read_to_string(helix_loader::workspace_config_file())

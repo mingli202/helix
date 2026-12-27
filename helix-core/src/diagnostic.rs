@@ -38,6 +38,8 @@ pub struct Diagnostic {
     pub zero_width: bool,
     pub line: usize,
     pub message: String,
+    // NOTE: `None` is a warning in `severity()`, a hint in the status line and not filtered by
+    // `diagnostic-severity`. Use `severity()` in new code. See docs/assumptions/text.md
     pub severity: Option<Severity>,
     pub code: Option<NumberOrString>,
     pub provider: DiagnosticProvider,

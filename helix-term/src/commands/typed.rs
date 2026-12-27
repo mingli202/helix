@@ -108,6 +108,8 @@ fn force_exit(cx: &mut compositor::Context, args: Args, event: PromptEvent) -> a
     quit(cx, Args::default(), event)
 }
 
+// NOTE: after this closes the last view, `current!` and `view!` panic. A key sequence or macro
+// still runs its remaining commands. See docs/assumptions/commands.md.
 fn quit(cx: &mut compositor::Context, _args: Args, event: PromptEvent) -> anyhow::Result<()> {
     log::debug!("quitting...");
 
@@ -416,6 +418,8 @@ fn write_impl(
     // directly when there's no formatter. Deferred via `Followup`, and always
     // saves, so code-actions-on-save works even with auto-format off. Only
     // built when there is pre-save work. A plain `:w` saves synchronously below.
+    // BUG: this does not always save. `code_action_on_save_step` drops the job, and the save with
+    // it, when the server is gone or answers with an error. See docs/assumptions/lsp.md.
     let tail = (auto_format || run_code_actions).then(|| {
         let path = path.clone();
         let callback = Callback::Followup(Box::new(move |editor| {
@@ -434,6 +438,8 @@ fn write_impl(
                     Job::with_callback(call).wait_before_exiting()
                 });
             if fmt_job.is_none() {
+                // BUG: this error never reaches the caller of `write_impl`. `:wq!` relies on it, so
+                // it quits and loses a buffer without a path. See docs/assumptions/events.md.
                 if let Err(err) = editor.save(doc_id, path, force) {
                     editor.set_error(format!("Error saving: {}", err));
                 }
@@ -806,6 +812,8 @@ fn force_write_quit(
             code_actions: !args.has_flag(WRITE_NO_CODE_ACTIONS_FLAG.name),
         },
     )?;
+    // BUG: with auto-format this succeeds even if the save was refused, for example without a path.
+    // Nothing after it looks for unsaved changes. See docs/assumptions/events.md.
     cx.block_try_flush_writes()?;
     force_quit(cx, Args::default(), event)
 }
@@ -1098,6 +1106,9 @@ fn force_cquit(cx: &mut compositor::Context, args: Args, event: PromptEvent) -> 
 }
 
 fn theme(cx: &mut compositor::Context, args: Args, event: PromptEvent) -> anyhow::Result<()> {
+    // BUG: startup also asks the terminal (`load_configured_theme`), this doesn't. Without
+    // `COLORTERM` this can reject the very theme that was loaded at startup.
+    // See docs/assumptions/render.md.
     let true_color = cx.editor.config.load().true_color || crate::true_color();
     match event {
         PromptEvent::Abort => {
@@ -1585,6 +1596,8 @@ fn reload(cx: &mut compositor::Context, _args: Args, event: PromptEvent) -> anyh
     let scrolloff = cx.editor.config().scrolloff;
     let trust_full = doc_trust_full(cx.editor);
     let (view, doc) = current!(cx.editor);
+    // BUG: a `:w` from the same key sequence is still queued here. This reloads the old file, then
+    // the late save writes that old text. Flush the writes first. See docs/assumptions/events.md.
     doc.reload(view, &cx.editor.diff_providers, trust_full)
         .map(|_| {
             view.ensure_cursor_in_view(doc, scrolloff);
@@ -1834,6 +1847,8 @@ fn lsp_restart(cx: &mut compositor::Context, args: Args, event: PromptEvent) -> 
         }
     }
 
+    // BUG: nothing removes the state of the old servers here, so their diagnostics are shown next
+    // to those of the new ones. See docs/assumptions/lsp.md.
     // This collect is needed because refresh_language_server would need to re-borrow editor.
     let document_ids_to_refresh: Vec<DocumentId> = cx
         .editor
@@ -1891,6 +1906,8 @@ fn lsp_stop(cx: &mut compositor::Context, args: Args, event: PromptEvent) -> any
     };
 
     for ls_name in &language_servers {
+        // BUG: `LanguageServerExited` is not sent for stopped servers, and `editor.diagnostics` is
+        // not cleaned. State that isn't removed below stays. See docs/assumptions/lsp.md.
         cx.editor.language_servers.stop(ls_name);
 
         for doc in cx.editor.documents_mut() {
@@ -2236,6 +2253,9 @@ pub(super) fn goto_line_number(
             view.push_jump_to(doc, last_selection);
         }
 
+        // BUG: only true for `:goto 5`. For `:5` an empty prompt never gets here (see
+        // `execute_command_line`), so the cursor stays moved and `last_selection` leaks into the
+        // next preview. See docs/assumptions/commands.md.
         // When a user hits backspace and there are no numbers left,
         // we can bring them back to their original selection. If they
         // begin typing numbers again, we'll start a new preview session.
@@ -2270,6 +2290,9 @@ fn set_option(cx: &mut compositor::Context, args: Args, event: PromptEvent) -> a
         return Ok(());
     }
 
+    // BUG: this sends a copy of the whole config, which is stored only after the current key event.
+    // A second `:set` or `:toggle` in the same key sequence overwrites this one. See
+    // docs/assumptions/commands.md.
     let (key, arg) = (&args[0].to_lowercase(), args[1].trim());
 
     let key_error = || anyhow::anyhow!("Unknown key `{}`", key);
@@ -2310,6 +2333,9 @@ fn toggle_option(
 
     let key_error = || anyhow::anyhow!("Unknown key `{}`", key);
 
+    // BUG: this sends a copy of the whole config, which is stored only after the current key event.
+    // A second `:set` or `:toggle` in the same key sequence overwrites this one. See
+    // docs/assumptions/commands.md.
     let mut config = serde_json::json!(&cx.editor.config().deref());
     let pointer = format!("/{}", key.replace('.', "/"));
     let value = config.pointer_mut(&pointer).ok_or_else(key_error)?;
@@ -2717,6 +2743,9 @@ fn reset_diff_change(
                 let end = diff_base.line_to_char(hunk.before.end as usize);
                 let text: Tendril = diff_base.slice(start..end).chunks().collect();
                 (
+                    // BUG: the hunk may be older than `doc_text` (the diff is updated in the
+                    // background), so `line_to_char` can panic. `hunk_range` in commands.rs clamps.
+                    // See docs/assumptions/commands.md.
                     doc_text.line_to_char(hunk.after.start as usize),
                     doc_text.line_to_char(hunk.after.end as usize),
                     (!text.is_empty()).then_some(text),
@@ -3638,6 +3667,9 @@ pub const TYPABLE_COMMAND_LIST: &[TypableCommand] = &[
         completer: CommandCompleter::none(),
         signature: Signature {
             positionals: (0, Some(0)),
+            // BUG: `update` also reads `WRITE_NO_CODE_ACTIONS_FLAG`, but it is missing here. The
+            // parser rejects the flag, and in debug builds `:update` of a modified buffer panics in
+            // `Args::has_flag`. See docs/assumptions/commands.md.
             flags: &[WRITE_NO_FORMAT_FLAG],
             ..Signature::DEFAULT
         },
@@ -4139,6 +4171,9 @@ fn execute_command_line(
     input: &str,
     event: PromptEvent,
 ) -> anyhow::Result<()> {
+    // BUG: previews (`:5`, `:theme`) are undone only by Update/Abort of the command that made them.
+    // If the user deletes or changes its name, that command is never called again and the preview
+    // stays. See docs/assumptions/commands.md.
     let (command, rest, _) = command_line::split(input);
     if command.is_empty() {
         return Ok(());
@@ -4584,9 +4619,15 @@ fn trust_workspace(
     }
 
     let workspace = current_workspace(cx);
+    // BUG: the signature accepts arguments, but they do not choose the workspace. `:workspace-trust
+    // <path>` trusts the current one. `:workspace-untrust` and `:workspace-exclude` do the same.
+    // See docs/assumptions/commands.md.
     cx.editor.workspace_trust.trust(&workspace);
 
     cx.editor.config_events.0.send(ConfigEvent::Refresh)?;
+    // BUG: the `Refresh` above also drops all `:set`, `:toggle`, `:theme` and `:set-language`
+    // changes. The same goes for `:workspace-untrust` and `:workspace-exclude`. See
+    // docs/assumptions/commands.md.
     // Restart any LSPs that didn't start because trust was missing.
     lsp_restart(cx, args, event)
 }

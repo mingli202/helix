@@ -36,6 +36,9 @@ pub trait AsyncHook: Sync + Send + 'static + Sized {
     }
 }
 
+// NOTE: a panic in the hook ends this task but not the editor. `send_blocking` ignores the closed
+// channel, so the feature is dead for the session without a message. See
+// docs/assumptions/events.md.
 async fn run<Hook: AsyncHook>(mut hook: Hook, mut rx: mpsc::Receiver<Hook::Event>) {
     let mut deadline = None;
     loop {

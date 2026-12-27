@@ -57,6 +57,9 @@ fn request_document_highlights(editor: &mut Editor, doc_id: DocumentId, view_id:
             .map(|highlights| document_highlight_ranges(&text, offset_encoding, highlights))
             .unwrap_or_default();
 
+        // BUG: runs even if the document changed after the reply came in. The old positions can be
+        // past the end of the text, then the next edit panics. Check the version. See
+        // docs/assumptions/events.md.
         job::dispatch(move |editor, _| {
             apply_document_highlights(editor, doc_id, view_id, ranges);
         })
@@ -123,6 +126,8 @@ fn apply_document_highlights(
         return;
     }
 
+    // NOTE: these positions belong to the text at request time. If the document got shorter since,
+    // the next edit panics in `ChangeSet::update_positions`. See docs/assumptions/text.md
     doc.set_document_highlights(view_id, ranges);
 }
 

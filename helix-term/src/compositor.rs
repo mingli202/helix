@@ -31,6 +31,9 @@ impl Context<'_> {
     /// Waits on all pending jobs, and then tries to flush all pending write
     /// operations for all documents.
     pub fn block_try_flush_writes(&mut self) -> anyhow::Result<()> {
+        // BUG: stops the main loop, which answers requests from language servers. A server that
+        // asks something before it formats gets no reply, so `:wq` hangs until the timeout. Without
+        // a compositor `finish` also drops some callbacks. See docs/assumptions/events.md.
         tokio::task::block_in_place(|| helix_lsp::block_on(self.jobs.finish(self.editor, None)))?;
         tokio::task::block_in_place(|| helix_lsp::block_on(self.editor.flush_writes()))?;
         Ok(())
@@ -114,6 +117,8 @@ impl Compositor {
         self.layers.push(layer);
     }
 
+    // NOTE: always pushes if the component does not implement `id()`, like `Select`, or if the
+    // layer with this id has another type. See docs/assumptions/ui.md
     /// Replace a component that has the given `id` with the new layer and if
     /// no component is found, push the layer normally.
     pub fn replace_or_push<T: Component>(&mut self, id: &'static str, layer: T) {
@@ -124,6 +129,8 @@ impl Compositor {
         }
     }
 
+    // BUG: unlike `push`, this does not call `required_size`, where `Picker` sets its page size.
+    // Page up and down do nothing in a replaced explorer. See docs/assumptions/ui.md
     /// Replace the top most component that has the given `id` with the new layer and if
     /// no component is found, push the layer normally.
     pub fn replace_top_or_push<T: Component>(&mut self, id: &'static str, layer: T) {
@@ -134,10 +141,15 @@ impl Compositor {
         }
     }
 
+    // BUG: close callbacks use this to remove their own layer, but a popup that ignored the key can
+    // be above it. Then the popup closes and the prompt, picker or menu stays. See
+    // docs/assumptions/ui.md
     pub fn pop(&mut self) -> Option<Box<dyn Component>> {
         self.layers.pop()
     }
 
+    // NOTE: removes the lowest layer with this id. `Popup` closes itself with this, so if two
+    // popups share an id, Escape in the upper one closes the lower one. See docs/assumptions/ui.md
     pub fn remove(&mut self, id: &'static str) -> Option<Box<dyn Component>> {
         let idx = self
             .layers
@@ -146,12 +158,16 @@ impl Compositor {
         Some(self.layers.remove(idx))
     }
 
+    // NOTE: the component is not told. A `Prompt` removed this way gets no `Abort`, so its preview
+    // is not undone. See docs/assumptions/ui.md
     pub fn remove_type<T: 'static>(&mut self) {
         let type_name = std::any::type_name::<T>();
         self.layers
             .retain(|component| component.type_name() != type_name);
     }
     pub fn handle_event(&mut self, event: &Event, cx: &mut Context) -> bool {
+        // BUG: text pasted by the terminal arrives as `Event::Paste` and is missing from the
+        // recording, without a warning. See docs/assumptions/commands.md.
         // If it is a key event, a macro is being recorded, and a macro isn't being replayed,
         // push the key event to the recording.
         if let (Event::Key(key), Some((_, keys))) = (event, &mut cx.editor.macro_recording) {
@@ -212,6 +228,8 @@ impl Compositor {
             .any(|component| component.type_name() == type_name)
     }
 
+    // NOTE: returns the lowest layer of this type, but the user sees the top one. The type has to
+    // match exactly: `Picker` does not find `Overlay<Picker>`. See docs/assumptions/ui.md
     pub fn find<T: 'static>(&mut self) -> Option<&mut T> {
         let type_name = std::any::type_name::<T>();
         self.layers

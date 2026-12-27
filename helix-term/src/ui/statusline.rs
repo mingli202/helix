@@ -224,6 +224,8 @@ where
             .iter()
             .fold((0, 0, 0, 0), |mut counts, diag| {
                 match diag.severity {
+                    // BUG: the gutter and `Diagnostic::severity()` treat `None` as a warning, not a
+                    // hint. See docs/assumptions/text.md
                     Some(Severity::Hint) | None => counts.0 += 1,
                     Some(Severity::Info) => counts.1 += 1,
                     Some(Severity::Warning) => counts.2 += 1,
@@ -370,6 +372,8 @@ fn render_position<'a, F>(context: &mut RenderContext<'a>, write: F)
 where
     F: Fn(&mut RenderContext<'a>, Span<'a>) + Copy,
 {
+    // NOTE: this fork shows the line and the line count, no other element shows the column.
+    // book/src/editor.md still calls it the cursor position. See docs/assumptions/render.md.
     let position = get_position(context);
     let total_line_numbers = context.doc.text().len_lines();
     write(

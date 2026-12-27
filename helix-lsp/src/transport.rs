@@ -455,6 +455,8 @@ impl Transport {
                 msg = client_rx.recv() => {
                     if let Some(msg) = msg {
                         if is_pending && is_shutdown(&msg) {
+                            // BUG: `shutdown_flushed` is never notified here, so quitting waits for
+                            // the whole limit. See docs/assumptions/lsp.md.
                             log::info!("Language server not initialized, shutting down");
                             break;
                         } else if is_pending && !is_initialize(&msg) {
@@ -463,6 +465,8 @@ impl Transport {
                                 continue;
                             }
 
+                            // BUG: also holds back answers to requests of the server, which may
+                            // need one to finish its initialization. See docs/assumptions/lsp.md.
                             log::info!("Language server not initialized, delaying request");
                             pending_messages.push(msg);
                         } else {

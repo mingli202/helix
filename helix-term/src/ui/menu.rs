@@ -6,7 +6,7 @@ use tui::{buffer::Buffer as Surface, widgets::Table};
 
 pub use tui::widgets::{Cell, Row};
 
-use helix_view::{editor::SmartTabConfig, graphics::Rect, Editor};
+use helix_view::{graphics::Rect, Editor};
 use tui::layout::Constraint;
 
 pub trait Item: Sync + Send + 'static {
@@ -18,6 +18,8 @@ pub trait Item: Sync + Send + 'static {
 
 pub type MenuCallback<T> = Box<dyn Fn(&mut Editor, Option<&T>, MenuEvent)>;
 
+// NOTE: `Popup::render_info` finds menus by the path of this type, as a string. After a rename or
+// move, menus silently get the border and colors of a normal popup. See docs/assumptions/ui.md
 pub struct Menu<T: Item> {
     options: Vec<T>,
     editor_data: T::Data,
@@ -36,6 +38,7 @@ pub struct Menu<T: Item> {
     viewport: (u16, u16),
     recalculate: bool,
     auto_close: bool,
+    use_enter_and_tab: bool,
 }
 
 impl<T: Item> Menu<T> {
@@ -61,6 +64,7 @@ impl<T: Item> Menu<T> {
             viewport: (0, 0),
             recalculate: true,
             auto_close: false,
+            use_enter_and_tab: true,
         }
     }
 
@@ -131,6 +135,13 @@ impl<T: Item> Menu<T> {
 
     pub fn auto_close(mut self, auto_close: bool) -> Self {
         self.auto_close = auto_close;
+        self
+    }
+
+    /// Whether Enter accepts the highlighted item, and Tab and Shift-Tab move to the next and
+    /// previous one. On by default. Ctrl-y, Ctrl-n and Ctrl-p always do the same.
+    pub fn use_enter_and_tab(mut self, use_enter_and_tab: bool) -> Self {
+        self.use_enter_and_tab = use_enter_and_tab;
         self
     }
 
@@ -231,6 +242,18 @@ impl<T: Item + PartialEq> Menu<T> {
 
 use super::PromptEvent as MenuEvent;
 
+impl<T: Item> Menu<T> {
+    /// Runs the highlighted item. Returns false if there is none. The caller closes the menu.
+    pub fn accept(&mut self, editor: &mut Editor) -> bool {
+        let selection = self.selection();
+        let accepted = selection.is_some();
+        if accepted {
+            (self.callback_fn)(editor, selection, MenuEvent::Validate);
+        }
+        accepted
+    }
+}
+
 impl<T: Item + 'static> Component for Menu<T> {
     fn handle_event(&mut self, event: &Event, cx: &mut Context) -> EventResult {
         let event = match event {
@@ -241,23 +264,14 @@ impl<T: Item + 'static> Component for Menu<T> {
             _ => return EventResult::Ignored(None),
         };
 
+        // NOTE: completion takes any callback from this menu as "close" and never runs it, so a key
+        // that returns another callback does not work there. See docs/assumptions/ui.md
         let close_fn: Option<Callback> = Some(Box::new(|compositor: &mut Compositor, _| {
             // remove the layer
             compositor.pop();
         }));
 
-        // Ignore tab key when supertab is turned on in order not to interfere
-        // with it. (Is there a better way to do this?)
-        if (event == key!(Tab) || event == shift!(Tab))
-            && cx.editor.config().auto_completion
-            && matches!(
-                cx.editor.config().smart_tab,
-                Some(SmartTabConfig {
-                    enable: true,
-                    supersede_menu: true,
-                })
-            )
-        {
+        if !self.use_enter_and_tab && matches!(event, key!(Enter) | key!(Tab) | shift!(Tab)) {
             return EventResult::Ignored(None);
         }
 
@@ -268,12 +282,12 @@ impl<T: Item + 'static> Component for Menu<T> {
                 return EventResult::Consumed(close_fn);
             }
             // arrow up/ctrl-p/shift-tab prev completion choice (including updating the doc)
-            key!(Up) | ctrl!('p') => {
+            shift!(Tab) | key!(Up) | ctrl!('p') => {
                 self.move_up();
                 (self.callback_fn)(cx.editor, self.selection(), MenuEvent::Update);
                 return EventResult::Consumed(None);
             }
-            key!(Down) | ctrl!('n') => {
+            key!(Tab) | key!(Down) | ctrl!('n') => {
                 // arrow down/ctrl-n/tab advances completion choice (including updating the doc)
                 self.move_down();
                 (self.callback_fn)(cx.editor, self.selection(), MenuEvent::Update);
@@ -291,13 +305,14 @@ impl<T: Item + 'static> Component for Menu<T> {
                 (self.callback_fn)(cx.editor, self.selection(), MenuEvent::Update);
                 return EventResult::Consumed(None);
             }
-            ctrl!('y') => {
-                if let Some(selection) = self.selection() {
-                    (self.callback_fn)(cx.editor, Some(selection), MenuEvent::Validate);
-                    return EventResult::Consumed(close_fn);
+            // NOTE: completion, code actions and `Select` dialogs share these keys. See
+            // docs/assumptions/ui.md
+            ctrl!('y') | key!(Enter) => {
+                return if self.accept(cx.editor) {
+                    EventResult::Consumed(close_fn)
                 } else {
-                    return EventResult::Ignored(close_fn);
-                }
+                    EventResult::Ignored(close_fn)
+                };
             }
             // KeyEvent {
             //     code: KeyCode::Char(c),
@@ -309,9 +324,10 @@ impl<T: Item + 'static> Component for Menu<T> {
 
             // / -> edit_filter?
             //
-            // enter confirms the match and closes the menu
             // typing filters the menu
             // if we run out of options the menu closes itself
+            // NOTE: any other key declines a `Select` dialog and then reaches the layer below. See
+            // docs/assumptions/ui.md
             _ if self.auto_close => {
                 (self.callback_fn)(cx.editor, self.selection(), MenuEvent::Abort);
                 return EventResult::Ignored(close_fn);

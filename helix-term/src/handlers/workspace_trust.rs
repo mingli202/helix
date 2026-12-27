@@ -61,6 +61,8 @@ pub(super) fn register_hooks(_handlers: &Handlers) {
 
 fn prompt(workspace: PathBuf, compositor: &mut Compositor) {
     let select = select(workspace);
+    // BUG: `Select` has no `id()`, so this never replaces, dialogs stack. One unknown key then
+    // cancels all of them. See docs/assumptions/ui.md
     compositor.replace_or_push(ID, select);
 }
 
@@ -82,9 +84,14 @@ fn select(workspace: PathBuf) -> ui::Select<TrustChoice> {
         [TrustChoice::Trust, TrustChoice::Never],
         (),
         move |editor, option, event| {
+            // NOTE: any key that `Menu` does not know arrives here as `Abort`. The workspace stays
+            // untrusted without a message, and is not asked about again in this session. See
+            // docs/assumptions/ui.md
             if event != ui::PromptEvent::Validate {
                 return;
             }
+            // BUG: both answers send `Refresh`, which drops all `:set`, `:toggle`, `:theme` and
+            // `:set-language` changes of the session. See docs/assumptions/commands.md.
             match option {
                 TrustChoice::Trust => {
                     editor.workspace_trust.trust(&workspace);

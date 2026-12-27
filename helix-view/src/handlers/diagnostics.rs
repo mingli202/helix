@@ -104,6 +104,9 @@ impl DiagnosticsHandler {
         self.active_generation
             .store(self.generation.get(), atomic::Ordering::Relaxed);
     }
+    // NOTE: not a plain getter. Asking with another document or cursor line hides the diagnostics
+    // of the real cursor line for 350 ms. `View::text_annotations` calls this.
+    // See docs/assumptions/render.md.
     pub fn show_cursorline_diagnostics(&self, doc: &Document, view: ViewId) -> bool {
         if !self.active {
             return false;

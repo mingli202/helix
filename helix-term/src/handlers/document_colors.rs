@@ -96,6 +96,9 @@ fn request_document_colors(editor: &mut Editor, doc_id: DocumentId) {
                 None => return,
             }
         }
+        // BUG: runs even if the document changed after the reply came in. The old positions can be
+        // past the end of the text, then the next edit panics. Check the version. See
+        // docs/assumptions/events.md.
         job::dispatch(move |editor, _| attach_document_colors(editor, doc_id, all_colors)).await;
     });
 }
@@ -118,6 +121,8 @@ fn attach_document_colors(
         return;
     }
 
+    // NOTE: these positions belong to the text at request time. If the document got shorter since,
+    // the next edit panics in `ChangeSet::update_positions`. See docs/assumptions/text.md
     doc_colors.sort_by_key(|(pos, _)| *pos);
 
     let mut color_swatches = Vec::with_capacity(doc_colors.len());

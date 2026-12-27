@@ -256,6 +256,8 @@ fn get_grammar_configs() -> Result<Vec<GrammarConfiguration>> {
     // `.helix/languages.toml` in through `fully_trusted`, a malicious workspace could inject a
     // grammar with an attacker-controlled git source — running grammar build in that
     // directory would clone and compile attacker code
+    // NOTE: helix-term/build.rs gets here too, so your personal languages.toml decides which
+    // parsers a `cargo build` puts into the repo and its tests. See docs/assumptions/syntax.md
     let trust = crate::workspace_trust::WorkspaceTrust::new(Default::default());
     warn_if_workspace_languages_skipped(&trust);
     let config: Configuration = crate::config::user_lang_config(&trust)
@@ -566,6 +568,9 @@ fn build_tree_sitter_library(
             None
         }
     };
+    // NOTE: `hx --grammar build` writes to the user's config directory, even if `HELIX_RUNTIME` is
+    // set. This parser then hides newer ones in other runtime directories. See
+    // docs/assumptions/syntax.md
     let parser_lib_path = crate::runtime_dirs()
         .first()
         .expect("No runtime directories provided") // guaranteed by post-condition
@@ -739,6 +744,9 @@ fn needs_recompile(
     if !lib_path.exists() {
         return Ok(true);
     }
+    // BUG: a newer library may still be built from another source. After changing `source` to an
+    // older local path, the old parser stays. Changed headers outside of `src` are not noticed
+    // either. See docs/assumptions/syntax.md
     let lib_mtime = mtime(lib_path)?;
     if mtime(parser_c_path)? > lib_mtime {
         return Ok(true);

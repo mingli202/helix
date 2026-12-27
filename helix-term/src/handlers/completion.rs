@@ -234,6 +234,8 @@ fn clear_completions(cx: &mut commands::Context) {
 fn completion_post_command_hook(
     PostCommand { command, cx }: &mut PostCommand<'_, '_>,
 ) -> anyhow::Result<()> {
+    // NOTE: commands are matched by name here. After a rename, or for a new variant, the command
+    // falls into the `_` arm and closes the completion menu. See docs/assumptions/commands.md.
     if cx.editor.mode == Mode::Insert {
         if cx.editor.last_completion.is_some() {
             match command {

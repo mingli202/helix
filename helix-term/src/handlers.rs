@@ -52,6 +52,8 @@ pub fn setup(config: Arc<ArcSwap<Config>>) -> Handlers {
         code_action_hint,
     };
 
+    // NOTE: must stay first. Hooks run in this order, and this one sends `didOpen`, which has to
+    // reach the server before the requests of the others. See docs/assumptions/lsp.md.
     helix_view::handlers::register_hooks(&handlers);
     completion::register_hooks(&handlers);
     signature_help::register_hooks(&handlers);

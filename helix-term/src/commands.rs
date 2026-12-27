@@ -268,7 +268,11 @@ impl MappableCommand {
             }
             Self::Static { fun, .. } => (fun)(cx),
             Self::Macro { keys, .. } => {
+                // BUG: this uses the same slot as the default macro register `@`, so a binding like
+                // `"@xq"` always fails with "already replaying". See docs/assumptions/commands.md.
                 // Protect against recursive macros.
+                // BUG: also true while a recording from the default register `@` is replayed. Keys
+                // in it that are bound to a macro are skipped. See docs/assumptions/ui.md
                 if cx.editor.macro_replaying.contains(&'@') {
                     cx.editor.set_error(
                         "Cannot execute macro because the [@] register is already playing a macro",
@@ -278,6 +282,8 @@ impl MappableCommand {
                 cx.editor.macro_replaying.push('@');
                 let keys = keys.clone();
                 cx.callback.push(Box::new(move |compositor, cx| {
+                    // BUG: nothing stops after a quit. Keys after `:q!<ret>` run without a view and
+                    // panic. `replay_macro` has the same problem. See docs/assumptions/commands.md.
                     for key in keys.into_iter() {
                         compositor.handle_event(&compositor::Event::Key(key), cx);
                     }
@@ -303,6 +309,9 @@ impl MappableCommand {
         }
     }
 
+    // NOTE: names are matched as strings: `no_op` in keymap.rs, and `completion`, `insert_mode`,
+    // `append_mode` and some `delete_*` commands in handlers/completion.rs. Update them when you
+    // rename one. See docs/assumptions/commands.md.
     #[rustfmt::skip]
     static_commands!(
         no_op, "Do nothing",
@@ -1499,6 +1508,8 @@ fn goto_file_impl(cx: &mut Context, action: Action) {
     };
 
     for sel in paths {
+        // BUG: `main.rs:12` parses as a URL with the scheme `main.rs`, and is handed to the system
+        // opener. See docs/assumptions/commands.md.
         if let Ok(url) = Url::parse(&sel) {
             open_url(cx, url, action);
             continue;
@@ -1534,6 +1545,8 @@ fn open_url(cx: &mut Context, url: Url, action: Action) {
         return cx.jobs.callback(crate::open_external_url_callback(url));
     }
 
+    // BUG: `Url::path` is still percent-encoded, so a file URL with a space opens a new buffer
+    // named `a%20b.txt`. Use `Url::to_file_path`. See docs/assumptions/commands.md.
     let path = &rel_path.join(url.path());
     if path.is_dir() {
         let picker = ui::file_picker(cx.editor, path.into());
@@ -1565,6 +1578,8 @@ fn open_url_in_callback(
         return;
     }
 
+    // BUG: `Url::path` is still percent-encoded, as in `open_url`. Use `Url::to_file_path`. See
+    // docs/assumptions/commands.md.
     let path = &rel_path.join(url.path());
     if path.is_dir() {
         let picker = ui::file_picker(editor, path.into());
@@ -1584,6 +1599,8 @@ fn should_open_url_externally(url: &Url) -> bool {
         return true;
     }
 
+    // BUG: `Url::path` is still percent-encoded, so this fails for names with spaces and a binary
+    // file counts as text. Use `Url::to_file_path`. See docs/assumptions/commands.md.
     let is_binary = std::fs::File::open(url.path()).and_then(|file| {
         // Read up to 1kb to detect the content type
         let mut read_buffer = Vec::new();
@@ -2543,6 +2560,8 @@ fn make_search_word_bounded(cx: &mut Context) {
         Some(regex) => regex,
         None => return,
     };
+    // BUG: a pattern with alternatives is not one word: `foo|bar` becomes `\bfoo|bar\b`. It needs a
+    // group around it. See docs/assumptions/commands.md.
     let start_anchored = regex.starts_with("\\b");
     let end_anchored = regex.ends_with("\\b");
 
@@ -2866,6 +2885,8 @@ fn select_line_above(cx: &mut Context) {
     select_line_impl(cx, Extend::Above);
 }
 fn select_line_impl(cx: &mut Context, extend: Extend) {
+    // BUG: `count` is shared by all cursors and lowered in the closure, so later cursors select
+    // fewer lines. Copy it per range. See docs/assumptions/commands.md.
     let mut count = cx.count();
     let (view, doc) = current!(cx.editor);
     let text = doc.text();
@@ -3637,6 +3658,9 @@ pub fn command_palette(cx: &mut Context) {
             ];
 
             let picker = Picker::new(columns, 0, commands, keymap, move |cx, command, _action| {
+                // BUG: `callback` and `on_next_key_callback` are dropped after `execute`. Commands
+                // that use them (to open a prompt, wait for a key, replay a macro) do nothing from
+                // here. See docs/assumptions/commands.md.
                 let mut ctx = Context {
                     register,
                     count,
@@ -3802,6 +3826,8 @@ async fn make_format_callback(
                 }
             }
             Err(err) => {
+                // BUG: a formatter that fails during `:w` is only logged. The status line shows a
+                // normal save. See docs/assumptions/commands.md.
                 if write.is_none() {
                     editor.set_error(err.to_string());
                     return;
@@ -3810,6 +3836,9 @@ async fn make_format_callback(
             }
         }
 
+        // BUG: if the user typed while the formatter ran, there are uncommitted changes here.
+        // `Document::save` needs them committed: after an undo the buffer looks saved, but the file
+        // is different. See docs/assumptions/document.md.
         if let Some((path, force)) = write {
             let id = doc.id();
             if let Err(err) = editor.save(id, path, force) {
@@ -4474,6 +4503,8 @@ pub mod insert {
                     }
                 }
                 key!(Enter) => {
+                    // BUG: the `return` in here skips "Restore the old mode" below, so the editor
+                    // stays in insert mode. See docs/assumptions/commands.md.
                     if count != 1 {
                         cx.editor
                             .set_error("inserting multiple newlines not yet supported");
@@ -6321,6 +6352,9 @@ fn select_textobject(cx: &mut Context, objtype: textobject::TextObject) {
                     };
                     let hunk = diff.nth_hunk(hunk_idx).after;
 
+                    // BUG: the hunk may be older than `text` (the diff is updated in the
+                    // background), so `line_to_char` can panic, for example in a macro that deletes
+                    // lines first. `hunk_range` clamps. See docs/assumptions/commands.md.
                     let start = text.line_to_char(hunk.start as usize);
                     let end = text.line_to_char(hunk.end as usize);
                     Range::new(start, end).with_direction(range.direction())
@@ -6587,6 +6621,8 @@ fn shell_keep_pipe(cx: &mut Context) {
 
         for (i, range) in selection.ranges().iter().enumerate() {
             let fragment = range.slice(text);
+            // BUG: `shell_impl` returns `Ok` for a failed command that wrote to stderr, so the
+            // selection is kept. See docs/assumptions/commands.md.
             if let Err(err) = shell_impl(shell, args.join(" ").as_str(), Some(fragment.into())) {
                 log::debug!("Shell command failed: {}", err);
             } else {
@@ -6658,6 +6694,9 @@ async fn shell_impl_async(
         process.wait_with_output().await?
     };
 
+    // BUG: `Ok` does not mean the command worked. If it wrote to stderr, we return stderr, even
+    // after a failure, and drop stdout. `shell` then replaces text with the error message. See
+    // docs/assumptions/commands.md.
     let output = if !output.status.success() {
         if output.stderr.is_empty() {
             match output.status.code() {
@@ -6932,6 +6971,8 @@ fn goto_next_tabstop_impl(cx: &mut Context, direction: Direction) {
             .prev_tabstop(doc.selection(view_id))
             .map(|selection| (selection, false)),
     };
+    // BUG: `active_snippet` was taken above and this return does not put it back. Going back at the
+    // first tabstop ends the snippet. See docs/assumptions/commands.md.
     let Some((selection, last_tabstop)) = tabstop else {
         return;
     };
@@ -6954,6 +6995,8 @@ fn goto_next_tabstop_impl(cx: &mut Context, direction: Direction) {
 
 fn record_macro(cx: &mut Context) {
     if let Some((reg, mut keys)) = cx.editor.macro_recording.take() {
+        // BUG: removes one key only. If `record_macro` is bound to several keys, the first ones
+        // stay in the macro. See docs/assumptions/commands.md.
         // Remove the keypress which ends the recording
         keys.pop();
         let s = keys
@@ -7013,6 +7056,8 @@ fn replay_macro(cx: &mut Context) {
 
     // Once the macro has been fully validated, it's marked as being under replay
     // to ensure we don't fall into infinite recursion.
+    // BUG: only the callback below pops this. The command palette drops callbacks, so the register
+    // stays "replaying" and macros stop working until restart. See docs/assumptions/commands.md.
     cx.editor.macro_replaying.push(reg);
 
     let count = cx.count();
@@ -7049,6 +7094,8 @@ fn jump_to_label(cx: &mut Context, labels: Vec<Range>, behaviour: Movement) {
         res
     };
 
+    // BUG: word motions can stop inside a grapheme in some scripts. Such a label panics in debug
+    // builds and hides all labels after it in release builds. See docs/assumptions/text.md
     // Add label for each jump candidate to the View as virtual text.
     let text = doc.text().slice(..);
     let mut overlays: Vec<_> = labels
@@ -7142,6 +7189,8 @@ fn jump_to_word(cx: &mut Context, behaviour: Movement) {
     let (view, doc) = current_ref!(cx.editor);
     let text = doc.text().slice(..);
 
+    // BUG: lines covered by context headers (`EditorView::render_view`) count as visible here.
+    // Their labels cannot be seen and use up label combinations. See docs/assumptions/render.md.
     // This is not necessarily exact if there is virtual text like soft wrap.
     // It's ok though because the extra jump labels will not be rendered.
     let start = text.line_to_char(text.char_to_line(doc.view_offset(view.id).anchor));
