@@ -1,6 +1,7 @@
 use crate::{
     commands::{self, OnKeyCallback, OnKeyCallbackKind},
     compositor::{Component, Context, Event, EventResult},
+    ctrl,
     events::{OnModeSwitch, PostCommand},
     handlers::completion::CompletionItem,
     key,
@@ -1600,7 +1601,14 @@ impl Component for EditorView {
                                         consumed = true;
                                         Some(callback)
                                     } else if let EventResult::Consumed(callback) =
-                                        completion.handle_event(&Event::Key(key!(Enter)), &mut cx)
+                                        // Accept the previewed completion, if any. This must be
+                                        // the accept key of `Menu`: the preview isn't sent to
+                                        // language servers, so typing on top of it desyncs them.
+                                        completion
+                                            .handle_event(
+                                                &Event::Key(ctrl!('y')),
+                                                &mut cx,
+                                            )
                                     {
                                         Some(callback)
                                     } else {
