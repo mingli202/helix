@@ -71,6 +71,8 @@ impl DiffHandle {
         self.inverted = !self.inverted;
     }
 
+    // NOTE: the hunks lag behind the document after an edit. Clamp their line numbers to the
+    // current text before using them, or ropey panics. See docs/assumptions/commands.md.
     /// Load the actual diff
     pub fn load(&self) -> Diff<'_> {
         Diff {

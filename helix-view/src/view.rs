@@ -102,6 +102,8 @@ impl JumpList {
 
             // Avoid jumping to the current location.
             let jump = self.jumps.get(self.current)?;
+            // BUG: selections also compare the remembered column, so after `j`/`k` this does not
+            // notice that the jump is the current place. See docs/assumptions/text.md
             if doc.id() == jump.doc_id && doc.selection(view_id) == &jump.selection(doc) {
                 self.current = self.current.checked_sub(1)?;
             }
@@ -257,6 +259,9 @@ impl View {
             (0, 0)
         } else {
             (
+                // NOTE: context headers cover this many rows (`count_limit` in
+                // `EditorView::render_view`). If this gets smaller they hide the cursor line.
+                // See docs/assumptions/render.md.
                 // - 1 from the top so we have at least one gap in the middle.
                 scrolloff.min(viewport.height.saturating_sub(1) as usize / 2),
                 scrolloff.min(viewport.height as usize / 2),
@@ -449,6 +454,9 @@ impl View {
         Some(pos)
     }
 
+    // NOTE: calling this with a temporary selection or another document hides the diagnostics of
+    // the cursor line for 350 ms, see `show_cursorline_diagnostics`.
+    // See docs/assumptions/render.md.
     /// Get the text annotations to display in the current view for the given document and theme.
     pub fn text_annotations<'a>(
         &self,
@@ -586,6 +594,8 @@ impl View {
         Some(char_idx)
     }
 
+    // NOTE: doesn't know about context headers (`EditorView::render_view`). For a row covered by
+    // one this returns a position in the hidden line. See docs/assumptions/render.md.
     /// Translates a screen position to position in the text document.
     /// Returns a usize typed position in bounds of the text if found in this view, None if out of view.
     pub fn pos_at_screen_coords(
@@ -626,6 +636,9 @@ impl View {
     /// Returns a tuple of usize typed line and column numbers starting with 0.
     /// Returns None if coordinates are not on the gutter.
     pub fn gutter_coords_at_screen_coords(&self, row: u16, column: u16) -> Option<Position> {
+        // BUG: accepts every cell of the view, including text and statusline, not only the gutter.
+        // Clicking the statusline sets a breakpoint on a line below the view.
+        // See docs/assumptions/render.md.
         // 1 for status
         if row < self.area.top() || row >= self.area.bottom() {
             return None;
@@ -642,6 +655,9 @@ impl View {
     }
 
     pub fn remove_document(&mut self, doc_id: &DocumentId) {
+        // BUG: every list of document ids in `View` must be cleaned here, but `last_modified_docs`
+        // is not. `gm` then does nothing after that buffer was closed. See
+        // docs/assumptions/document.md.
         self.jumps.remove(doc_id);
         self.docs_access_history.retain(|doc| doc != doc_id);
     }

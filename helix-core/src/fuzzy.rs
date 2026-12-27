@@ -22,6 +22,9 @@ impl<T> LazyMutex<T> {
     }
 }
 
+// NOTE: one global lock that is not re-entrant. `fuzzy_match` holds it while it pulls from the
+// caller's iterator, so nested use freezes the editor. It keeps the last user's `config`, so set
+// that after locking. See docs/assumptions/text.md
 pub static MATCHER: LazyMutex<nucleo::Matcher> = LazyMutex::new(nucleo::Matcher::default);
 
 /// convenience function to easily fuzzy match

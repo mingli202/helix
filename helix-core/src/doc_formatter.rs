@@ -265,6 +265,9 @@ impl<'t> DocumentFormatter<'t> {
             } else if let Some(grapheme) = self.graphemes.next() {
                 let codepoints = grapheme.len_chars() as u32;
 
+                // NOTE: line counting uses the overlay's text, not the document's. Overlays that
+                // hide or add a line break shift all later line numbers, and an empty one panics.
+                // See docs/assumptions/text.md
                 let overlay = self.annotations.overlay_at(char_pos);
                 let grapheme = match overlay {
                     Some((overlay, _)) => overlay.grapheme.as_str().into(),

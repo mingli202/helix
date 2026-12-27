@@ -618,6 +618,9 @@ impl Component for Prompt {
             _ => return EventResult::Ignored(None),
         };
 
+        // BUG: removes the top layer, which is not this prompt if a popup opened over it, like the
+        // output of `:sh`. The command has run, but the prompt stays open. See
+        // docs/assumptions/ui.md
         let close_fn = EventResult::Consumed(Some(Box::new(|compositor: &mut Compositor, _| {
             // remove the layer
             compositor.pop();

@@ -126,3 +126,8 @@ for running cancellable tasks which run after events with _debouncing_.
 See the `AsyncHook` type for more information. Events can be created within the
 `events!` macro. Synchronous hooks can be created with `register_hook!`. And
 editor-wide events can be sent to hooks with `helix_event::dispatch`.
+
+# Hidden assumptions
+
+Code that silently depends on other code, and other surprises, are listed in
+[assumptions](./assumptions/README.md). Read the page for an area before you change it.

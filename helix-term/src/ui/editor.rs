@@ -220,6 +220,9 @@ impl EditorView {
             decorations,
         );
 
+        // BUG: this only paints over rows of other lines. Mouse clicks and jump labels still use
+        // the hidden lines, so clicking a header sets the cursor or a breakpoint there.
+        // See docs/assumptions/render.md.
         // render treesitter context header lines
         if let Some(syntax) = doc.syntax() {
             let text = doc.text().slice(..);
@@ -235,6 +238,9 @@ impl EditorView {
                     .unwrap_or_else(|| theme.get("ui.cursorline.primary")),
             );
 
+            // NOTE: has to equal `scrolloff_top` in `View::offset_coords_to_in_view_center`, or
+            // headers hide the cursor. This also means that `scrolloff = 0` turns headers off.
+            // See docs/assumptions/render.md.
             // the view limits scroll off to about half its height
             // so take the min in case config.scrolloff is big
             let count_limit = config
@@ -247,6 +253,9 @@ impl EditorView {
                 .take(count_limit)
                 .enumerate()
             {
+                // BUG: only the first line of the node is shown, `end_line` is not used. For a Java
+                // method below `@Override` the header is `@Override`. See
+                // docs/assumptions/syntax.md
                 let anchor = text.line_to_char(header_line.start_line);
 
                 // Stop once the line is visible below the headers drawn so far.
@@ -1027,17 +1036,24 @@ impl EditorView {
 
             let current_mode = cxt.editor.mode();
             if current_mode != last_mode {
+                // NOTE: this is the only place that sends it. Mode changes by the mouse, a language
+                // server or a debugger are not announced. See docs/assumptions/events.md.
                 helix_event::dispatch(OnModeSwitch {
                     old_mode: last_mode,
                     new_mode: current_mode,
                     cx: cxt,
                 });
 
+                // BUG: `.` and the `OnModeSwitch` hooks depend on this block. A command run in
+                // another way, like from the command palette, skips it. The register and count are
+                // not stored. See docs/assumptions/commands.md.
                 // HAXX: if we just entered insert mode from normal, clear key buf
                 // and record the command that got us into this mode.
                 if current_mode == Mode::Insert {
                     // how we entered insert mode is important, and we should track that so
                     // we can repeat the side effect.
+                    // BUG: of a key sequence only this one command is stored. `.` leaves out the
+                    // commands before and after it. See docs/assumptions/ui.md
                     self.last_insert.0 = command.clone();
                     self.last_insert.1.clear();
                 }
@@ -1052,6 +1068,9 @@ impl EditorView {
             }
             KeymapResult::Pending(node) => cxt.editor.autoinfo = Some(node.infobox()),
             KeymapResult::MatchedSequence(commands) => {
+                // BUG: nothing stops after a quit, so `[":q!", "move_char_left"]` panics in
+                // `Tree::get_mut`. Also, commands that wait for a key or open a prompt finish only
+                // after the whole sequence. See docs/assumptions/commands.md.
                 for command in commands {
                     execute_command(command);
                 }
@@ -1066,11 +1085,19 @@ impl EditorView {
             match keyresult {
                 KeymapResult::NotFound => {
                     if !self.on_next_key(OnKeyCallbackKind::Fallback, cx, event) {
+                        // BUG: `char()` ignores Ctrl and Alt, so a key without a binding types its
+                        // letter. This fork's Ctrl-y, Ctrl-f and Ctrl-b do that when no menu or
+                        // popup takes them. `unmodified_char()` does not have this problem. See
+                        // docs/assumptions/ui.md
                         if let Some(ch) = event.char() {
                             commands::insert::insert_char(cx, ch)
                         }
                     }
                 }
+                // BUG: with `j = { k = "normal_mode" }`, `j` and then Ctrl-w types "jw", since
+                // `char()` ignores modifiers. Escape is not in `pending` and is lost. Commands run
+                // without `PostCommand` and `OnModeSwitch`, and key sequences are dropped. See
+                // docs/assumptions/ui.md
                 KeymapResult::Cancelled(pending) => {
                     for ev in pending {
                         match ev.char() {
@@ -1106,9 +1133,13 @@ impl EditorView {
                 let i = i.to_digit(10).unwrap() as usize;
                 cxt.editor.count = NonZeroUsize::new(i);
             }
+            // NOTE: comes before the keymap, so a binding for `.` in normal or select mode never
+            // runs, and nothing warns about it. See docs/assumptions/ui.md
             // special handling for repeat operator
             (key!('.'), _) if self.keymaps.pending().is_empty() => {
                 for _ in 0..cxt.editor.count.map_or(1, NonZeroUsize::into) {
+                    // BUG: `cxt` has no register or count here, so repeating `"_c` overwrites the
+                    // default register. See docs/assumptions/commands.md.
                     // first execute whatever put us into insert mode
                     self.last_insert.0.execute(cxt);
                     let mut last_savepoint = None;
@@ -1269,6 +1300,9 @@ impl EditorView {
     fn handle_non_key_input(&mut self, cxt: &mut commands::Context) {
         cxt.editor.status_msg = None;
         cxt.editor.reset_idle_timer();
+        // BUG: `null` can be bound in the config, and then runs on every click, scroll and paste.
+        // The pending insert keys returned below are dropped, although the user typed them. See
+        // docs/assumptions/ui.md
         // HACKS: create a fake key event that will never trigger any actual map
         // and therefore simply acts as "dismiss"
         let null_key_event = KeyEvent {
@@ -1357,6 +1391,9 @@ impl EditorView {
                     return EventResult::Consumed(None);
                 }
 
+                // NOTE: has to stay after the `pos_and_view` check above. `gutter_coords_and_view`
+                // also matches text cells, so every click would set a breakpoint.
+                // See docs/assumptions/render.md.
                 if let Some((coords, view_id)) = gutter_coords_and_view(editor, row, column) {
                     self.focus_view(editor, view_id);
 
@@ -1549,8 +1586,13 @@ impl Component for EditorView {
 
         match event {
             Event::Paste(contents) => {
+                // BUG: does not accept a previewed completion first, as `Event::Key` does. Language
+                // servers get out of sync, and the next key removes the pasted text. See
+                // docs/assumptions/ui.md
                 self.handle_non_key_input(&mut cx);
                 cx.count = cx.editor.count;
+                // BUG: not recorded in `last_insert`, so `.` leaves out pasted text. See
+                // docs/assumptions/ui.md
                 commands::paste_bracketed_value(&mut cx, contents.clone());
                 cx.editor.count = None;
 
@@ -1581,9 +1623,15 @@ impl Component for EditorView {
 
                 let mode = cx.editor.mode();
 
+                // BUG: a key taken by `on_next_key` is not recorded in `last_insert`. After
+                // `<C-r>"`, `.` waits for a register name and swallows the next key. See
+                // docs/assumptions/ui.md
                 if !self.on_next_key(OnKeyCallbackKind::PseudoPending, &mut cx, key) {
                     match mode {
                         Mode::Insert => {
+                            // BUG: a pending insert mapping is not looked at here. With a `jk`
+                            // mapping, a `j` before Ctrl-y is inserted after the accepted
+                            // completion. See docs/assumptions/ui.md
                             // let completion swallow the event if necessary
                             let mut consumed = false;
                             if let Some(completion) = &mut self.completion {
@@ -1618,6 +1666,9 @@ impl Component for EditorView {
 
                                 if let Some(callback) = res {
                                     if callback.is_some() {
+                                        // NOTE: the callback is dropped on purpose. The completion
+                                        // is not a layer, so running it would remove the editor
+                                        // view. See docs/assumptions/ui.md
                                         // assume close_fn
                                         if let Some(cb) = self.clear_completion(cx.editor) {
                                             if consumed {
@@ -1691,6 +1742,9 @@ impl Component for EditorView {
                 EventResult::Consumed(None)
             }
             Event::FocusLost => {
+                // BUG: a previewed completion is part of the text but not accepted yet, and this
+                // writes it to disk. The delayed auto-save avoids this by waiting for normal mode.
+                // See docs/assumptions/events.md.
                 if context.editor.config().auto_save.focus_lost {
                     let options = commands::WriteAllOptions {
                         force: false,
@@ -1849,6 +1903,8 @@ fn canonicalize_key(key: &mut KeyEvent) {
         modifiers: _,
     } = key
     {
+        // BUG: `KeyEvent::from_str` keeps Shift for keys like `S-space` and `C-S-1`, so such a
+        // binding is accepted but never matches. See docs/assumptions/ui.md
         key.modifiers.remove(KeyModifiers::SHIFT)
     }
 }

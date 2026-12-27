@@ -80,6 +80,9 @@ impl TagKind {
             "section" => Some(TagKind::Section),
             "struct" => Some(TagKind::Struct),
             "type" => Some(TagKind::Type),
+            // BUG: other kinds are skipped silently. The tags.scm files of Go, Ruby, C#, JavaScript
+            // and TypeScript use `definition.method`, so the picker does not list methods. See
+            // docs/assumptions/syntax.md
             _ => None,
         }
     }

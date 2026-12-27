@@ -354,6 +354,8 @@ pub fn request_incomplete_completion_list(editor: &mut Editor, handle: TaskHandl
             continue;
         };
         let (view, doc) = current!(editor);
+        // BUG: `Completion::trigger_offset` stays at the first request, but assumes that the
+        // savepoint was taken there. See docs/assumptions/lsp.md.
         let savepoint = savepoint.get_or_insert_with(|| doc.savepoint(view)).clone();
         let request = request_completions_from_language_server(
             ls,

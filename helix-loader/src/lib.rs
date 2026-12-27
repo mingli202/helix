@@ -55,6 +55,8 @@ fn prioritize_runtime_dirs() -> Vec<PathBuf> {
 
     if let Ok(dir) = std::env::var("HELIX_RUNTIME") {
         let dir = path::expand_tilde(Path::new(&dir));
+        // BUG: a relative `HELIX_RUNTIME` that starts with `..` loses it here, and the wrong folder
+        // is searched without a message. See docs/assumptions/text.md
         rt_dirs.push(path::normalize(dir));
     }
 
@@ -92,6 +94,9 @@ pub fn runtime_dirs() -> &'static [PathBuf] {
 /// The valid runtime directories are searched in priority order and the first
 /// file found to exist is returned, otherwise None.
 fn find_runtime_file(rel_path: &Path) -> Option<PathBuf> {
+    // NOTE: each file is searched separately. A parser in the first directory can be used with
+    // queries for another version of it from a later one, which breaks the language. See
+    // docs/assumptions/syntax.md
     RUNTIME_DIRS.iter().find_map(|rt_dir| {
         let path = rt_dir.join(rel_path);
         if path.exists() {
@@ -206,12 +211,18 @@ pub fn merge_toml_values(left: toml::Value, right: toml::Value, merge_depth: usi
     match (left, right) {
         (Value::Array(mut left_items), Value::Array(right_items)) => {
             if merge_depth > 0 {
+                // NOTE: made for `[[language]]` tables. Items without a `name` are always appended,
+                // so plain lists (also those in config.toml) can only grow.
+                // See docs/assumptions/render.md.
                 left_items.reserve(right_items.len());
                 for rvalue in right_items {
                     let lvalue = get_name(&rvalue)
                         .and_then(|rname| {
                             left_items.iter().position(|v| get_name(v) == Some(rname))
                         })
+                        // BUG: the merged item is pushed to the end. `Loader::new` gives shared
+                        // file extensions to the last language, so overriding any setting of
+                        // `prolog` takes `.pl` files from Perl. See docs/assumptions/syntax.md
                         .map(|lpos| left_items.remove(lpos));
                     let mvalue = match lvalue {
                         Some(lvalue) => merge_toml_values(lvalue, rvalue, merge_depth - 1),

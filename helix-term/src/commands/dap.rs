@@ -72,6 +72,8 @@ fn thread_picker(
                 ));
                 Some((path.into(), pos))
             });
+            // BUG: without `overlaid` the preview handler does not find this picker, so its preview
+            // has no highlighting. See docs/assumptions/ui.md
             compositor.push(Box::new(picker));
         },
     );
@@ -101,6 +103,8 @@ fn dap_callback<T, F>(
 {
     let callback = Box::pin(async move {
         let json = call.await?;
+        // BUG: callbacks that take `()` only accept a missing body. For `"body": {}` this fails
+        // although the request worked, and the callback is skipped. See docs/assumptions/events.md.
         let response = serde_json::from_value(json)?;
         let call: Callback = Callback::EditorCompositor(Box::new(
             move |editor: &mut Editor, compositor: &mut Compositor| {
@@ -142,6 +146,9 @@ pub fn dap_start_impl(
         .start_client(socket, config)
         .map_err(|e| anyhow!("Failed to start debug client: {}", e))?;
 
+    // BUG: the adapter is already running. Any error from here on leaves it running without a way
+    // to reach it, for example `:debug-start` with a wrong template name. See
+    // docs/assumptions/events.md.
     // TODO: avoid refetching all of this... pass a config in
     let template = match name {
         Some(name) => config.templates.iter().find(|t| t.name == name),
@@ -164,6 +171,7 @@ pub fn dap_start_impl(
             .collect()
     };
 
+    // BUG: overwrites a `cwd` set in the debug template. See docs/assumptions/events.md.
     args.insert("cwd", to_value(helix_stdx::env::current_working_dir())?);
 
     let args = to_value(args).unwrap();
@@ -224,6 +232,8 @@ fn map_value(value: &Value, params: &[String]) -> Value {
                 let pattern = format!("{{{}}}", i);
                 string = string.replace(&pattern, x);
             }
+            // BUG: also turns text like "8080" in a list of program arguments into a number. The
+            // default `pid = "{0}"` templates need the conversion. See docs/assumptions/events.md.
             if let Ok(integer) = string.parse::<usize>() {
                 to_value(integer).unwrap()
             } else {
@@ -610,10 +620,14 @@ pub fn dap_terminate(cx: &mut Context) {
 
         let request = debugger.terminate(terminate_arguments);
         dap_callback(cx.jobs, request, |editor, _compositor, _response: ()| {
+            // BUG: only runs if the adapter answers with success. If it crashed, the session stays
+            // active and `dap_launch` refuses to start another. See docs/assumptions/events.md.
             // editor.set_error(format!("Failed to disconnect: {}", e));
             editor.debug_adapters.unset_active_client();
         });
     } else {
+        // BUG: sends nothing to the adapter. It and the program keep running, and its events still
+        // arrive. Send `disconnect` and call `remove_client`. See docs/assumptions/events.md.
         cx.editor.debug_adapters.unset_active_client();
     }
 }
@@ -669,6 +683,9 @@ pub fn dap_edit_condition(cx: &mut Context) {
                         }
 
                         let breakpoints = &mut cx.editor.breakpoints.get_mut(&path).unwrap();
+                        // BUG: the adapter can remove breakpoints while the prompt is open. Then
+                        // `pos` is another breakpoint, or out of bounds, which crashes the editor.
+                        // See docs/assumptions/events.md.
                         breakpoints[pos].condition = match input {
                             "" => None,
                             input => Some(input.to_owned()),
@@ -710,6 +727,9 @@ pub fn dap_edit_log(cx: &mut Context) {
                         }
 
                         let breakpoints = &mut cx.editor.breakpoints.get_mut(&path).unwrap();
+                        // BUG: the adapter can remove breakpoints while the prompt is open. Then
+                        // `pos` is another breakpoint, or out of bounds, which crashes the editor.
+                        // See docs/assumptions/events.md.
                         breakpoints[pos].log_message = match input {
                             "" => None,
                             input => Some(input.to_owned()),

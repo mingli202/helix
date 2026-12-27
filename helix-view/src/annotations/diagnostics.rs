@@ -148,6 +148,8 @@ impl<'a> InlineDiagnosticAccumulator<'a> {
 
     pub fn skip_concealed(&mut self, conceal_end_char_idx: usize) -> usize {
         let diagnostics = &self.doc.diagnostics[self.idx..];
+        // NOTE: needs `Document::diagnostics` sorted by range. Unsorted ones are silently not
+        // drawn. See docs/assumptions/text.md
         let idx = diagnostics.partition_point(|diag| diag.range.start < conceal_end_char_idx);
         self.idx += idx;
         self.next_anchor(conceal_end_char_idx)
@@ -304,6 +306,9 @@ impl LineAnnotation for InlineDiagnostics<'_> {
             .stack
             .drain(..)
             .map(|(diag, anchor)| {
+                // NOTE: reserves the rows that `draw_diagnostic` in helix-term's
+                // text_decorations/diagnostics.rs draws. Text and width have to match, or
+                // diagnostics overlap the code. See docs/assumptions/render.md.
                 let text_fmt = self.state.config.text_fmt(anchor, self.width);
                 softwrapped_dimensions(diag.message.as_str().trim().into(), &text_fmt).0
             })

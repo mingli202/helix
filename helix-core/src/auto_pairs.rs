@@ -83,6 +83,8 @@ impl AutoPairs {
         for pair in pairs.into_iter() {
             let auto_pair = pair.into();
 
+            // NOTE: a character used by two pairs keeps only the last one. User pairs come from a
+            // `HashMap`, so which one is last is random. See docs/assumptions/text.md
             auto_pairs.insert(auto_pair.open, auto_pair);
 
             if auto_pair.open != auto_pair.close {

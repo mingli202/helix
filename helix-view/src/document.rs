@@ -394,6 +394,9 @@ impl Encoder {
         dst: &mut [u8],
         is_empty: bool,
     ) -> (encoding::EncoderResult, usize, usize) {
+        // BUG: `to_writer` marks the end with an empty chunk, which never reaches the encoder here.
+        // ISO-2022-JP text without a final newline is saved without its last bytes. See
+        // docs/assumptions/document.md.
         if src.is_empty() {
             return (encoding::EncoderResult::InputEmpty, 0, 0);
         }
@@ -565,6 +568,9 @@ pub fn from_reader<R: std::io::Read + ?Sized>(
     Ok((rope, encoding, has_bom, lossy))
 }
 
+// BUG: unlike `from_reader`, this guesses the encoding from the first read only and does not report
+// replaced bytes. Text from stdin and `:read` can be damaged without a warning. See
+// docs/assumptions/document.md.
 pub fn read_to_string<R: std::io::Read + ?Sized>(
     reader: &mut R,
     encoding: Option<&'static Encoding>,
@@ -898,6 +904,9 @@ impl Document {
         editor: &Editor,
         reindent: bool,
     ) -> Option<BoxFuture<'static, Result<Transaction, FormatterError>>> {
+        // BUG: `which(..).ok()?` treats a missing formatter binary as "no formatter configured", so
+        // nothing is reported and `:format` falls back to the language server or re-indents. See
+        // docs/assumptions/commands.md.
         if let Some((fmt_cmd, fmt_args)) = self
             .language_config()
             .and_then(|c| c.formatter.as_ref())
@@ -922,6 +931,9 @@ impl Document {
                 process.current_dir(doc_dir);
             }
 
+            // BUG: variables such as `%{buffer_name}` expand for the focused document, not for
+            // `self`. `:wa` formats all buffers with the name of the focused one. See
+            // docs/assumptions/document.md.
             let args = match fmt_args
                 .iter()
                 .map(|content| expansion::expand(editor, Token::expand(content)))
@@ -1091,6 +1103,9 @@ impl Document {
         let identifier = self.path().map(|_| self.identifier());
         let language_servers: Vec<_> = self.language_servers.values().cloned().collect();
 
+        // NOTE: this is the last committed revision, but the text above also has any uncommitted
+        // changes. Callers must run `append_changes_to_history` first, or undo makes the buffer
+        // look saved while the file has other text. See docs/assumptions/document.md.
         // mark changes up to now as saved
         let current_rev = self.get_current_revision();
         let doc_id = self.id();
@@ -1098,6 +1113,9 @@ impl Document {
 
         let encoding_with_bom_info = (self.encoding, self.has_bom);
         let check_mtime = !force && self.path.as_ref() == Some(&path);
+        // BUG: a save that is still queued changes the time of the file later. A second save then
+        // fails with "modified by an external process", for example `:w` right before `:wq`. See
+        // docs/assumptions/document.md.
         let last_saved_time = self.last_saved_time;
 
         // We encode the file according to the `Document`'s encoding.
@@ -1277,6 +1295,8 @@ impl Document {
 
     /// Detect the programming language based on the file type.
     pub fn detect_language(&mut self, loader: &syntax::Loader) {
+        // BUG: this drops a language set with `:set-language`. Save-as, `:mv` and `:config-reload`
+        // do that today. See docs/assumptions/document.md.
         self.set_language(self.detect_language_config(loader), loader);
     }
 
@@ -1296,6 +1316,8 @@ impl Document {
     /// configured in `languages.toml`, with a fallback to tabs if it isn't specified. Line ending
     /// is likewise auto-detected, and will remain unchanged if no line endings were detected.
     pub fn detect_indent_and_line_ending(&mut self) {
+        // BUG: this drops a style set with `:indent-style`. `:reload`, save-as and every save with
+        // a formatter do that today. See docs/assumptions/document.md.
         self.indent_style = if let Some(indent_style) = self.editor_config.indent_style {
             indent_style
         } else {
@@ -1314,6 +1336,8 @@ impl Document {
         }
     }
 
+    // NOTE: call `detect_indent_and_line_ending` after this. It copies `indent_style` and
+    // `line_ending` out of the config. See docs/assumptions/document.md.
     pub fn detect_editor_config(&mut self) {
         if self.config.load().editor_config {
             if let Some(path) = self.path.as_ref() {
@@ -1425,6 +1449,9 @@ impl Document {
         // and error out when document is saved
         self.path = path;
 
+        // BUG: this also resets the check for changes by other programs in `save_impl`. After
+        // `:mv`, `:w` overwrites such a change without a question. See
+        // docs/assumptions/document.md.
         self.detect_readonly();
         self.pickup_last_saved_time();
     }
@@ -1552,6 +1579,9 @@ impl Document {
         }
 
         self.modified_since_accessed = true;
+        // BUG: also counts completion previews, which servers are not told about. After one, their
+        // versioned diagnostics and edits are rejected until the next real edit.
+        // See docs/assumptions/lsp.md.
         self.version += 1;
 
         for selection in self.selections.values_mut() {
@@ -1594,6 +1624,9 @@ impl Document {
                 &loader,
             ) {
                 log::error!("TS parser failed, disabling TS for the current buffer: {err}");
+                // BUG: nothing retries this. One parse slower than `PARSE_TIMEOUT` turns off
+                // highlighting, indentation and textobjects until the language is set again. See
+                // docs/assumptions/syntax.md
                 self.syntax = None;
             }
         }
@@ -1604,6 +1637,9 @@ impl Document {
             diff_handle.update_document(self.text.clone(), false);
         }
 
+        // NOTE: every list of positions kept in `Document` must be mapped in this function or in a
+        // `DocumentDidChange` hook. A forgotten list goes stale and can crash a later edit. See
+        // docs/assumptions/text.md
         // map diagnostics over changes too
         changes.update_positions(self.diagnostics.iter_mut().map(|diagnostic| {
             let assoc = if diagnostic.starts_at_word {
@@ -1731,6 +1767,9 @@ impl Document {
             });
         }
 
+        // NOTE: a transaction built on a text of another length makes `compose` below panic,
+        // although `success` is false. Check `version()` before applying an older transaction. See
+        // docs/assumptions/text.md
         let success = self.apply_impl(transaction, view_id, emit_lsp_notification);
 
         if !transaction.changes().is_empty() {
@@ -1759,6 +1798,9 @@ impl Document {
         } else if !self.changes.is_empty() {
             return false;
         }
+        // NOTE: until `history.set` below, the history is empty. Hooks that run in `apply_impl` see
+        // revision 0 and a wrong `is_modified`, and `Jump::selection` can panic in them. See
+        // docs/assumptions/document.md.
         let mut history = self.history.take();
         let txn = if undo { history.undo() } else { history.redo() };
         let success = if let Some(txn) = txn {
@@ -2030,6 +2072,9 @@ impl Document {
             .unwrap_or_else(|| self.config.load().path_completion)
     }
 
+    // NOTE: goes by the names in the language config. After changing that, call
+    // `refresh_language_servers`, or a server silently stops getting changes. Crashed servers are
+    // still included. See docs/assumptions/lsp.md.
     /// maintains the order as configured in the language_servers TOML array
     pub fn language_servers(&self) -> impl Iterator<Item = &helix_lsp::Client> {
         self.language_config().into_iter().flat_map(move |config| {
@@ -2290,6 +2335,8 @@ impl Document {
             }
         });
 
+        // BUG: a diagnostic without severity is never filtered, although `Diagnostic::severity()`
+        // calls it a warning. See docs/assumptions/text.md
         if let Some(lang_conf) = language_config {
             if let Some(severity) = severity {
                 if severity < lang_conf.diagnostic_severity {
@@ -2420,6 +2467,8 @@ impl Document {
                 let lang_config = loader.language(syntax.layer(layer).language).config();
                 lang_config.auto_pairs.as_ref()
             })
+            // BUG: a language with `auto-pairs = false` also has `None` here and gets the global
+            // pairs. See docs/assumptions/syntax.md
             .or(global_config)
     }
 
@@ -2514,6 +2563,8 @@ impl Document {
         self.jump_labels.remove(&view_id);
     }
 
+    // NOTE: `ranges` must be inside the current text. This is not checked, and the next edit panics
+    // in `ChangeSet::update_positions` otherwise. See docs/assumptions/text.md
     pub fn set_document_highlights(
         &mut self,
         view_id: ViewId,

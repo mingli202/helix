@@ -49,6 +49,8 @@ impl DiffWorker {
                     interner.update_doc(doc.unwrap())
                 }
 
+                // BUG: if the text is too large, `diff_alloc` keeps the previous result, and
+                // `apply_hunks` publishes it for the new text. See docs/assumptions/document.md.
                 if let Some(lines) = interner.interned_lines() {
                     self.perform_diff(lines)
                 }

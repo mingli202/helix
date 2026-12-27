@@ -20,6 +20,8 @@ pub struct Viewport {
     resize_behavior: ResizeBehavior,
 }
 
+// NOTE: a new field also has to be applied in `reconfigure` of every backend, nothing checks that.
+// Otherwise changing it at runtime silently does nothing. See docs/assumptions/render.md.
 /// Terminal configuration
 #[derive(Debug)]
 pub struct Config {

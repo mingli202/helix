@@ -241,6 +241,8 @@ fn read_from_clipboard<'a>(
                 RegisterValues::new(iter::once(contents.into()))
             }
         }
+        // NOTE: a provider without this clipboard must return `ReadingNotSupported`. With `Ok("")`
+        // the yank is lost. See docs/assumptions/document.md.
         Err(ClipboardError::ReadingNotSupported) => match saved_values {
             Some(values) => RegisterValues::new(values.iter().map(Cow::from).rev()),
             None => RegisterValues::new(iter::empty()),
@@ -262,6 +264,8 @@ fn read_from_clipboard<'a>(
     }
 }
 
+// BUG: this ignores text that is left over at the end. After yanking "foo", a clipboard with
+// "foobar" counts as our yank, and "foo" is pasted. See docs/assumptions/document.md.
 fn contents_are_saved(saved_values: &[String], mut contents: &str) -> bool {
     let line_ending = NATIVE_LINE_ENDING.as_str();
     let mut values = saved_values.iter().rev();

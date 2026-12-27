@@ -171,6 +171,8 @@ pub fn find_nth_pairs_pos(
     if text.len_chars() < 2 {
         return Err(Error::PairNotFound);
     }
+    // BUG: `to()` is exclusive, so this also rejects a selection of the last character. `mi(` does
+    // nothing there if the file has no final newline. See docs/assumptions/text.md
     if range.to() >= text.len_chars() {
         return Err(Error::RangeExceedsText);
     }
@@ -304,6 +306,8 @@ fn find_nth_close_pair(
     Some(pos)
 }
 
+// NOTE: the result is not sorted for nested cursors. Sort it before `Transaction::change`. See
+// docs/assumptions/text.md
 /// Find position of surround characters around every cursor. Returns None
 /// if any positions overlap. Note that the positions are in a flat Vec.
 /// Use get_surround_pos().chunks(2) to get matching pairs of surround positions.

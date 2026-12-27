@@ -230,6 +230,8 @@ fn expand_inner<'a>(editor: &Editor, content: Cow<'a, str>) -> Result<Cow<'a, st
         }
     }
 
+    // BUG: also true when there were expansions and they came out empty. Then `"%sh{true}"` is
+    // returned unexpanded. Check `start == 0` instead. See docs/assumptions/commands.md.
     if escaped.is_empty() {
         Ok(content)
     } else {
@@ -245,6 +247,8 @@ fn expand_inner<'a>(editor: &Editor, content: Cow<'a, str>) -> Result<Cow<'a, st
 // known strings like the scratch buffer name or line ending strings though, so this function
 // returns a `Cow<'static, str>` instead.
 fn expand_variable(editor: &Editor, variable: Variable) -> Result<Cow<'static, str>> {
+    // NOTE: always the focused document. `Document::format_with` uses this for formatter arguments
+    // although it may format another one. See docs/assumptions/document.md.
     let (view, doc) = current_ref!(editor);
     let text = doc.text().slice(..);
 

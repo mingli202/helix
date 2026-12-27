@@ -57,6 +57,8 @@ where
     path
 }
 
+// NOTE: on Unix a leading `..` is dropped: `../a` becomes `a`. Pass absolute paths, or use
+// `canonicalize` below for relative ones. See docs/assumptions/text.md
 /// Normalize a path without resolving symlinks.
 // Strategy: start from the first component and move up. Canonicalize previous path,
 // join component, canonicalize new path, strip prefix and join to the final result.

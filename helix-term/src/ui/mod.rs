@@ -405,7 +405,13 @@ fn file_explorer_with_initial_cursor(
     .with_initial_cursor(initial_cursor)
     .with_preview(|_editor, (path, _is_dir)| Some((path.as_path().into(), None)))
     .with_custom_key_cb_many(vec![
+        // NOTE: custom keys win over the picker's own, so ctrl-c doesn't close the explorer. The
+        // key table in book/src/keymap.md still lists the old alt keys.
+        // See docs/assumptions/render.md.
         (ctrl!('c'), explorer_new_file(root1)),
+        // BUG: delete, rename and new file open their prompt in a job, after all keys that are
+        // already queued. `<C-x>y<ret>` from a macro or typed fast opens a file that matches "y".
+        // See docs/assumptions/ui.md
         (ctrl!('x'), explorer_delete_file(root2)),
         (ctrl!('r'), explorer_rename()),
         (ctrl!('o'), explorer_directory_up(root3)),
@@ -577,6 +583,9 @@ fn explorer_rename() -> PickerCustomKeyCb<(PathBuf, bool)> {
                             return;
                         }
 
+                        // BUG: relative to the working directory, not to the explorer's as in
+                        // `explorer_new_file`. Typing just a new name moves the file. See
+                        // docs/assumptions/ui.md
                         let new_path = Path::new(s);
 
                         if new_path.symlink_metadata().is_ok()
@@ -1033,6 +1042,9 @@ pub mod completers {
 
         let end = input.len()..;
 
+        // BUG: runs on the main loop for every typed character. Even with `max_depth(1)` it opens each
+        // folder in `dir`, so one that is slow or waits for a permission freezes the editor. See
+        // docs/assumptions/ui.md.
         let files = WalkBuilder::new(&dir)
             .hidden(false)
             .follow_links(false) // We're scanning over depth 1

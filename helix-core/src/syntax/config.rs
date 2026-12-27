@@ -509,6 +509,8 @@ pub struct DebuggerQuirks {
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub struct IndentationConfiguration {
+    // NOTE: a user's `indent` replaces the built-in one. If a required field is missing there, the
+    // whole languages.toml of the user is rejected. See docs/assumptions/syntax.md
     #[serde(deserialize_with = "deserialize_tab_width")]
     pub tab_width: usize,
     pub unit: String,
@@ -643,6 +645,9 @@ where
     })
 }
 
+// BUG: `auto-pairs = false` becomes `None` here, which also means "not set". `Document::auto_pairs`
+// then uses the global pairs, so pairs can't be turned off for one language. See
+// docs/assumptions/syntax.md
 pub fn deserialize_auto_pairs<'de, D>(deserializer: D) -> Result<Option<AutoPairs>, D::Error>
 where
     D: serde::Deserializer<'de>,

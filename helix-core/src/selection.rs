@@ -57,6 +57,8 @@ pub struct Range {
     pub anchor: usize,
     /// The head of the range, moved when extending.
     pub head: usize,
+    // NOTE: `==` includes this field, so equal places differ after a vertical move. Compare
+    // `anchor` and `head` instead. See docs/assumptions/text.md
     /// The previous visual offset (softwrapped lines and columns) from
     /// the start of the line
     pub old_visual_position: Option<(u32, u32)>,
@@ -649,6 +651,9 @@ impl Selection {
         F: FnMut(Range) -> I,
         I: Iterator<Item = Range>,
     {
+        // BUG: `primary_index` is not adjusted. More than one range per input moves the primary to
+        // another selection, fewer can panic or leave the selection empty. See
+        // docs/assumptions/text.md
         self.ranges = self.ranges.into_iter().flat_map(f).collect();
         self.normalize()
     }

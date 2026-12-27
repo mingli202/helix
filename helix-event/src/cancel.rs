@@ -6,6 +6,8 @@ use std::sync::Arc;
 
 use tokio::sync::Notify;
 
+// NOTE: cancelling does not take back a result that is already queued for the main loop. The queued
+// callback must check `is_canceled` or the document version itself. See docs/assumptions/events.md.
 pub async fn cancelable_future<T>(
     future: impl Future<Output = T>,
     cancel: impl Borrow<TaskHandle>,

@@ -114,6 +114,8 @@ pub(crate) fn with<T>(f: impl FnOnce(&Registry) -> T) -> T {
     f(&REGISTRY.read())
 }
 
+// NOTE: hooks run while the read lock is held. Registering a hook or event from a hook waits for
+// that lock forever. Register everything before the first dispatch. See docs/assumptions/events.md.
 pub(crate) fn with_mut<T>(f: impl FnOnce(&mut Registry) -> T) -> T {
     f(&mut REGISTRY.write())
 }

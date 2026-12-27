@@ -479,6 +479,9 @@ pub(crate) fn register_hooks(handlers: &Handlers) {
     });
 
     let tx = handlers.word_index.hook.clone();
+    // BUG: the setting can differ from when the document was opened, for example after
+    // `:set-language`. Then this removes words that belong to other documents, or none. See
+    // docs/assumptions/events.md.
     register_hook!(move |event: &mut DocumentDidClose<'_>| {
         if event.doc.word_completion_enabled() {
             helix_event::send_blocking(

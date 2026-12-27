@@ -441,6 +441,8 @@ impl Buffer {
             }
         }
 
+        // NOTE: `width` is ignored if `truncate_end` is false, so long text continues on the next
+        // row. See docs/assumptions/render.md.
         for (byte_offset, s) in graphemes {
             let grapheme_width = s.width();
             if truncate_end && rendered_width + grapheme_width >= width {
@@ -523,6 +525,9 @@ impl Buffer {
             }
         } else {
             let mut start_index = self.index_of(x, y);
+            // NOTE: one past the last cell if the text may reach the right edge, which panics in
+            // debug builds. Callers have to leave a free column on the right.
+            // See docs/assumptions/render.md.
             let mut index = self.index_of(max_offset as u16, y);
 
             let content_width = string.width();
@@ -566,6 +571,8 @@ impl Buffer {
         let mut x_offset = x as usize;
         let max_offset = min(self.area.right(), width.saturating_add(x));
         let mut start_index = self.index_of(x, y);
+        // NOTE: one past the last cell if the text may reach the right edge, which panics in debug
+        // builds. Callers have to leave a free column on the right. See docs/assumptions/render.md.
         let mut index = self.index_of(max_offset, y);
 
         let content_width = spans.width();

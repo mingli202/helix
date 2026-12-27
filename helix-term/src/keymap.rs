@@ -311,6 +311,9 @@ impl Keymaps {
 
         if key!(Esc) == key {
             if !self.state.is_empty() {
+                // BUG: in insert mode the caller types the pending keys and never sees the Esc.
+                // With a `jk` mapping, `j` and then Esc stays in insert mode. See
+                // docs/assumptions/ui.md
                 // Note that Esc is not included here
                 return KeymapResult::Cancelled(self.state.drain(..).collect());
             }

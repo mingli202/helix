@@ -265,6 +265,9 @@ fn is_glob_relative(source: &str) -> bool {
         }
         idx = source[open..]
             .find(']')
+            // BUG: `close` is relative to `open`, not `idx`. With non-ASCII text the next slice can
+            // panic, so no file below that `.editorconfig` can be opened. See
+            // docs/assumptions/text.md
             .map_or(source.len(), |close| idx + close);
     }
     source[idx..].contains('/')

@@ -141,6 +141,8 @@ pub trait LineAnnotation {
         self.reset_pos(conceal_end_char_idx)
     }
 
+    // NOTE: the returned anchor must be after the end of the grapheme, or drawing never ends. See
+    // docs/assumptions/text.md
     /// Process an anchor (horizontal position is provided) and returns the next anchor.
     ///
     /// # Returns
@@ -200,6 +202,8 @@ impl<A, M> Layer<'_, A, M> {
 
     pub fn consume(&self, char_idx: usize, get_char_idx: impl Fn(&A) -> usize) -> Option<&A> {
         let annot = self.annotations.get(self.current_index.get())?;
+        // NOTE: only an exact match moves on. An annotation inside a grapheme is never asked for,
+        // so in a release build it hides all later ones of its layer. See docs/assumptions/text.md
         debug_assert!(get_char_idx(annot) >= char_idx);
         if get_char_idx(annot) == char_idx {
             self.current_index.set(self.current_index.get() + 1);
@@ -291,6 +295,9 @@ impl Debug for TextAnnotations<'_> {
 }
 
 impl<'a> TextAnnotations<'a> {
+    // NOTE: moves shared cursors despite `&self`. A second traversal of the same annotations (also
+    // by helpers like `visual_offset_from_block`) breaks one in progress. See
+    // docs/assumptions/text.md
     /// Prepare the TextAnnotations for iteration starting at char_idx
     pub fn reset_pos(&self, char_idx: usize) {
         reset_pos(&self.inline_annotations, char_idx, |annot| annot.char_idx);
@@ -337,6 +344,8 @@ impl<'a> TextAnnotations<'a> {
         self
     }
 
+    // NOTE: an overlay must not be empty (panics), cover a line break or contain one (all later
+    // line numbers are off). It must start at a grapheme boundary. See docs/assumptions/text.md
     /// Add new grapheme overlays.
     ///
     /// The overlaid grapheme will be rendered with `highlight`
@@ -392,6 +401,8 @@ impl<'a> TextAnnotations<'a> {
 
     pub(crate) fn process_virtual_text_anchors(&self, grapheme: &FormattedGrapheme) {
         for (next_anchor, layer) in &self.line_annotations {
+            // NOTE: hangs the editor if `process_anchor` returns an anchor that is not after
+            // `grapheme`. See docs/assumptions/text.md
             loop {
                 match next_anchor.get().cmp(&grapheme.char_idx) {
                     Ordering::Less => next_anchor

@@ -439,6 +439,10 @@ impl Backend for TerminaBackend {
     }
 
     fn reconfigure(&mut self, mut config: Config) -> io::Result<()> {
+        // BUG: `disable_mouse_capture` checks `self.config`, which already says off after this
+        // swap. It does nothing, now and on exit, so the shell is left with mouse reporting on.
+        // `kitty_keyboard_protocol` and turning undercurl off are not applied at all.
+        // See docs/assumptions/render.md.
         std::mem::swap(&mut self.config, &mut config);
         if self.config.enable_mouse_capture != config.enable_mouse_capture {
             if self.config.enable_mouse_capture {

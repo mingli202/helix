@@ -123,6 +123,8 @@ impl Client {
             // documents LSP client handle. It's doable but a pretty weird edgecase so let's
             // wait and see if anyone ever runs into it.
             tokio::spawn(async move {
+                // BUG: `notify_one` wakes the transport instead, so this never goes on.
+                // See docs/assumptions/lsp.md.
                 client.initialize_notify.notified().await;
                 if let Some(workspace_folders_caps) = client
                     .capabilities()
@@ -301,6 +303,9 @@ impl Client {
         self.capabilities.get().is_some()
     }
 
+    // NOTE: panics before the server has answered `initialize`, and so do its callers such as
+    // `offset_encoding`. Check `is_initialized()` when handling messages of the server.
+    // See docs/assumptions/lsp.md.
     pub fn capabilities(&self) -> &lsp::ServerCapabilities {
         self.capabilities
             .get()
@@ -622,6 +627,8 @@ impl Client {
                     }),
                     did_change_watched_files: Some(lsp::DidChangeWatchedFilesClientCapabilities {
                         dynamic_registration: Some(true),
+                        // BUG: not true, `file_event::Handler` ignores them.
+                        // See docs/assumptions/lsp.md.
                         relative_pattern_support: Some(true),
                     }),
                     file_operations: Some(lsp::WorkspaceFileOperationsClientCapabilities {
@@ -727,6 +734,8 @@ impl Client {
                     }),
                     diagnostic: Some(lsp::DiagnosticClientCapabilities {
                         dynamic_registration: Some(false),
+                        // BUG: not true, `handle_pull_diagnostics_response` ignores them.
+                        // See docs/assumptions/lsp.md.
                         related_document_support: Some(true),
                     }),
                     publish_diagnostics: Some(lsp::PublishDiagnosticsClientCapabilities {

@@ -170,6 +170,9 @@ impl Completion {
                     // (also without sending the transaction to the LS) *before any further transaction is applied*.
                     // Otherwise incremental sync breaks (since the state of the LS doesn't match the state the transaction
                     // is applied to).
+                    // BUG: nothing enforces the rule above, each path that edits text has to accept
+                    // or undo the preview itself. `Event::Key` in `EditorView::handle_event` does,
+                    // a paste does not. See docs/assumptions/ui.md
                     if matches!(editor.last_completion, Some(CompleteAction::Triggered)) {
                         editor.last_completion = Some(CompleteAction::Selected {
                             savepoint: doc.savepoint(view),
@@ -459,6 +462,9 @@ impl Completion {
         response.take_items(options);
         self.score(false);
         let menu = self.popup.contents_mut();
+        // BUG: the cursor is an index and the items were just sorted again, so it can point to
+        // another item than the one previewed in the text. Accepting then inserts that one.
+        // See docs/assumptions/lsp.md.
         menu.ensure_cursor_in_bounds();
     }
 
@@ -639,6 +645,8 @@ fn lsp_item_to_transaction(
             .insert_text
             .clone()
             .unwrap_or_else(|| item.label.clone());
+        // BUG: an incomplete list that was requested again has a later savepoint, so this panics in
+        // debug builds, and repeating with `.` deletes text. See docs/assumptions/lsp.md.
         // check that we are still at the correct savepoint
         // we can still generate a transaction regardless but if the
         // document changed (and not just the selection) then we will

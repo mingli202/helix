@@ -49,6 +49,8 @@ impl<T: 'static + Send + Sync, D: 'static + Send + Sync> AsyncHook
     }
 
     fn finish_debounce(&mut self) {
+        // BUG: `find` below returns the lowest picker, and only one inside an `Overlay`. Any other
+        // picker is never highlighted and redraws all the time. See docs/assumptions/ui.md
         let Some(path) = self.trigger.take() else {
             return;
         };

@@ -110,6 +110,8 @@ pub fn render_grapheme(g: &str) -> Cow<'_, str> {
 
 #[must_use]
 pub fn grapheme_width(g: &str) -> usize {
+    // NOTE: panics on an empty string, for example from an `Overlay` with no text. See
+    // docs/assumptions/text.md
     if g.as_bytes()[0] <= 127 {
         // Fast-path ascii.
         // Point 1: theoretically, ascii control characters should have zero

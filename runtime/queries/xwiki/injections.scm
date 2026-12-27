@@ -34,6 +34,8 @@
   (#match? @_macro_name "^ruby$")
   (#set! injection.language "ruby"))
 
+; BUG: the next two do nothing. A language must be the exact name and not a regex like "^groovy",
+; and there is no velocity. See docs/assumptions/syntax.md
 ; Support the Groovy macro
 (macro
   name: (macro_name) @_macro_name

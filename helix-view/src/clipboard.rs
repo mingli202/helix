@@ -79,6 +79,9 @@ mod external {
     pub struct CommandProvider {
         yank: Command,
         paste: Command,
+        // BUG: the config keys are `yank-primary` and `paste-primary`, but book/src/editor.md says
+        // `primary-yank` and `primary-paste`. Unknown keys are ignored, so there is no error. See
+        // docs/assumptions/document.md.
         yank_primary: Option<Command>,
         paste_primary: Option<Command>,
     }
@@ -230,6 +233,9 @@ mod external {
                                 .ok_or(ClipboardError::MissingStdout);
                         }
 
+                        // BUG: this should be `Err(ReadingNotSupported)`. `read_from_clipboard`
+                        // takes an empty text for new content, so on macOS, tmux and others a yank
+                        // to `*` cannot be pasted. See docs/assumptions/document.md.
                         Ok(String::new())
                     }
                 }
@@ -250,10 +256,14 @@ mod external {
                             clipboard_win::get_clipboard(clipboard_win::formats::Unicode)?;
                         Ok(contents)
                     }
+                    // BUG: should be `Err(ReadingNotSupported)`, or a yank to `*` cannot be pasted.
+                    // See docs/assumptions/document.md.
                     ClipboardType::Selection => Ok(String::new()),
                 },
                 #[cfg(feature = "term")]
                 Self::Termcode => Err(ClipboardError::ReadingNotSupported),
+                // BUG: ignores `clipboard_type`. `*` is written with `paste_primary`, but read with
+                // `yank`. See docs/assumptions/document.md.
                 Self::Custom(command_provider) => {
                     execute_command(&command_provider.yank, None, true)?
                         .ok_or(ClipboardError::MissingStdout)

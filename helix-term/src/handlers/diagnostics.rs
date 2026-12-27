@@ -146,6 +146,9 @@ impl helix_event::AsyncHook for PullAllDocumentsDiagnosticHandler {
     fn finish_debounce(&mut self) {
         let language_servers = mem::take(&mut self.language_servers);
         job::dispatch_blocking(move |editor, _| {
+            // BUG: `language_servers` can be empty, but the call below still cancels the running
+            // requests of every document, so an answer slower than about 750 ms is never shown.
+            // See docs/assumptions/lsp.md.
             let documents: Vec<_> = editor.documents.keys().copied().collect();
 
             for document in documents {
@@ -168,6 +171,8 @@ fn request_document_diagnostics_for_language_servers(
         return;
     };
 
+    // BUG: cancels the requests to all servers of the document, also when only some or none are
+    // asked again. The others then keep showing old diagnostics. See docs/assumptions/lsp.md.
     let cancel = doc.pull_diagnostic_controller.restart();
 
     let mut futures: FuturesUnordered<_> = language_servers
@@ -243,6 +248,8 @@ fn request_document_diagnostics_for_language_servers(
             }
         }
 
+        // BUG: the retry asks only these servers but cancels newer requests to all of them.
+        // See docs/assumptions/lsp.md.
         if !retry_language_servers.is_empty() {
             tokio::time::sleep(Duration::from_millis(500)).await;
 
@@ -296,6 +303,8 @@ fn handle_pull_diagnostics_response(
     match result {
         lsp::DocumentDiagnosticReportResult::Report(report) => {
             let result_id = match report {
+                // BUG: `related_documents` is dropped, although `Client::initialize` says that it
+                // is supported. See docs/assumptions/lsp.md.
                 lsp::DocumentDiagnosticReport::Full(report) => {
                     editor.handle_lsp_diagnostics(
                         &provider,

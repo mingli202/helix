@@ -18,6 +18,8 @@ pub trait Item: Sync + Send + 'static {
 
 pub type MenuCallback<T> = Box<dyn Fn(&mut Editor, Option<&T>, MenuEvent)>;
 
+// NOTE: `Popup::render_info` finds menus by the path of this type, as a string. After a rename or
+// move, menus silently get the border and colors of a normal popup. See docs/assumptions/ui.md
 pub struct Menu<T: Item> {
     options: Vec<T>,
     editor_data: T::Data,
@@ -241,11 +243,16 @@ impl<T: Item + 'static> Component for Menu<T> {
             _ => return EventResult::Ignored(None),
         };
 
+        // NOTE: completion takes any callback from this menu as "close" and never runs it, so a key
+        // that returns another callback does not work there. See docs/assumptions/ui.md
         let close_fn: Option<Callback> = Some(Box::new(|compositor: &mut Compositor, _| {
             // remove the layer
             compositor.pop();
         }));
 
+        // NOTE: this menu no longer uses tab, so `supersede-menu` has no effect on completion. The
+        // book still says that tab cycles through completions and enter accepts them.
+        // See docs/assumptions/render.md.
         // Ignore tab key when supertab is turned on in order not to interfere
         // with it. (Is there a better way to do this?)
         if (event == key!(Tab) || event == shift!(Tab))
@@ -291,11 +298,17 @@ impl<T: Item + 'static> Component for Menu<T> {
                 (self.callback_fn)(cx.editor, self.selection(), MenuEvent::Update);
                 return EventResult::Consumed(None);
             }
+            // NOTE: `EditorView::handle_event` sends exactly this key to accept a previewed
+            // completion. If you change only this one, it compiles, but language servers get out of
+            // sync with the buffer. It is also the accept key of code actions and `Select` dialogs.
+            // See docs/assumptions/ui.md
             ctrl!('y') => {
                 if let Some(selection) = self.selection() {
                     (self.callback_fn)(cx.editor, Some(selection), MenuEvent::Validate);
                     return EventResult::Consumed(close_fn);
                 } else {
+                    // BUG: insert mode then types the "y", because Ctrl-y has no binding there.
+                    // Nothing is highlighted until the first Ctrl-n. See docs/assumptions/ui.md
                     return EventResult::Ignored(close_fn);
                 }
             }
@@ -312,6 +325,9 @@ impl<T: Item + 'static> Component for Menu<T> {
             // enter confirms the match and closes the menu
             // typing filters the menu
             // if we run out of options the menu closes itself
+            // BUG: this fork accepts with Ctrl-y, so Enter and Tab end up here. In a `Select`
+            // dialog they decline the highlighted choice and then reach the layer below. See
+            // docs/assumptions/ui.md
             _ if self.auto_close => {
                 (self.callback_fn)(cx.editor, self.selection(), MenuEvent::Abort);
                 return EventResult::Ignored(close_fn);

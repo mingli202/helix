@@ -76,6 +76,8 @@ pub fn diagnostic<'doc>(
                                 .any(|ls| ls.id() == id)
                         })
                 });
+            // BUG: `None` ranks below a hint here, but is painted as a warning. See
+            // docs/assumptions/text.md
             diagnostics_on_line.max_by_key(|d| d.severity).map(|d| {
                 write!(out, "●").ok();
                 match d.severity {

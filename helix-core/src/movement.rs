@@ -597,6 +597,9 @@ pub fn goto_treesitter_object(
         let len = slice.len_bytes();
         let start_byte = node.start_byte();
         let end_byte = node.end_byte();
+        // BUG: `end_byte` is exclusive and may equal `len`. An object at the end of a file without
+        // a final newline is not found. See docs/assumptions/syntax.md
+        // and docs/assumptions/text.md
         if start_byte >= len || end_byte >= len {
             return None;
         }
