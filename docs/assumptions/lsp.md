@@ -22,28 +22,26 @@ a closed document is fine, there is nothing left to save.
 **Confirmed by:** tests `save_is_lost_when_code_action_request_fails` and
 `save_is_lost_without_a_message_after_the_server_crashed`
 
-## Asking any server for diagnostics cancels the running requests to all servers of the document
-**Known bug:** errors on screen can stay from before your last edit. Steps: use a server with pull
-diagnostics that needs more than about 750 ms to answer, and edit once. The new diagnostics are never
-shown, not even late, until the next edit is answered in time.
+## Diagnostics are often requested from only some servers of a document
+`request_document_diagnostics_for_language_servers` in `helix-term/src/handlers/diagnostics.rs` must
+only cancel requests that it sends again. Anything else that it cancels is never answered, and errors
+from before the last edit stay on screen. This is why `doc.pull_diagnostic_controllers` has one
+controller per server. With a single one, a server that needed more than about 750 ms never showed new
+diagnostics.
 
-`request_document_diagnostics_for_language_servers` in `helix-term/src/handlers/diagnostics.rs`
-restarts `doc.pull_diagnostic_controller`, which cancels everything in flight for that document,
-before it checks whether there is anything to ask. It is called with only some of the servers:
+The function is called with only some of the servers, or none:
 
 - One second after an edit, `PullAllDocumentsDiagnosticHandler` calls it for every open document with
-  the servers that have `interFileDependencies`. The set may be empty. The normal request was sent
-  250 ms after the edit, so it has 750 ms left. A server that is not in the set is cancelled and not
-  asked again. This also hits the other open documents.
+  the servers that have `interFileDependencies`. The normal request was sent 250 ms after the edit and
+  may still be running.
 - After a server answered with `retriggerRequest`, the retry waits 500 ms and then asks only that
-  server. If you edited in the meantime, the newer requests to the other servers are cancelled.
+  server. An edit or a newer request to that server in the meantime cancels the retry.
 
-Use one controller per server, or never call this with a subset. At least return before `restart()`
-when the set is empty.
+An edit cancels the requests to all servers, and asks all of them again 250 ms later.
 
-**Confirmed by:** tests `pull_diagnostics_are_cancelled_a_second_after_an_edit` and
-`asking_one_server_for_diagnostics_cancels_the_other`. Code trace for the retry: it depends on an edit
-inside a 500 ms window, which a test cannot hit reliably.
+**Confirmed by:** tests `slow_pull_diagnostics_are_shown_after_an_edit`,
+`asking_one_server_for_diagnostics_does_not_cancel_the_other` and
+`diagnostics_are_requested_again_if_the_server_asks_for_it`. Code trace for cancelling the retry.
 
 ## `offset_encoding()` and `capabilities()` panic until the server is initialized
 **Known bug:** a server that sends `window/showDocument` before it answers `initialize`, for example

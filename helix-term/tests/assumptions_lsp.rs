@@ -391,9 +391,14 @@ async fn crashed_server_stays_attached_to_its_open_documents() {
     assert!(old.supports_language_server(crashed));
 }
 
+fn is_pulling_diagnostics(app: &Application) -> bool {
+    let mut controllers = focused(app).pull_diagnostic_controllers.values();
+    controllers.any(|controller| controller.is_running())
+}
+
 // LSP-03
 #[tokio::test(flavor = "multi_thread")]
-async fn pull_diagnostics_are_cancelled_a_second_after_an_edit() {
+async fn slow_pull_diagnostics_are_shown_after_an_edit() {
     let dir = tempdir();
     let file = write(&dir, "file.lsptest", "x\n");
     let server = Server::new(
@@ -416,23 +421,26 @@ async fn pull_diagnostics_are_cancelled_a_second_after_an_edit() {
         server.received("textDocument/diagnostic").len() == 2
     })
     .await;
-    assert!(focused(&app).pull_diagnostic_controller.is_running());
-    // BUG: nothing was edited since, but the request is cancelled. It is not sent again either,
-    // because the server has no `interFileDependencies`.
-    wait_for(&mut app, "the cancellation", |app| {
-        !focused(app).pull_diagnostic_controller.is_running()
+    assert!(is_pulling_diagnostics(&app));
+    // One second after the edit, servers with `interFileDependencies` are asked again. This one
+    // is not, so its request has to go on.
+    let sent = Instant::now();
+    wait_for(&mut app, "the second round of requests", |_| {
+        sent.elapsed() > Duration::from_millis(1500)
     })
     .await;
+    assert!(is_pulling_diagnostics(&app));
     server.release("slow");
     wait_for_status(&mut app, "answered").await;
+    wait_for(&mut app, "diagnostics", |app| !is_pulling_diagnostics(app)).await;
     assert_eq!(server.received("textDocument/diagnostic").len(), 2);
     assert_eq!(focused(&app).diagnostics().len(), 1);
-    assert_eq!(focused(&app).diagnostics()[0].message, "before");
+    assert_eq!(focused(&app).diagnostics()[0].message, "after");
 }
 
 // LSP-03
 #[tokio::test(flavor = "multi_thread")]
-async fn asking_one_server_for_diagnostics_cancels_the_other() {
+async fn asking_one_server_for_diagnostics_does_not_cancel_the_other() {
     let dir = tempdir();
     let file = write(&dir, "file.lsptest", "x\n");
     let inter_file = Server::new(
@@ -467,20 +475,40 @@ async fn asking_one_server_for_diagnostics_cancels_the_other() {
         requests_after_edit(&inter_file) == 2
     })
     .await;
-    // BUG: the request to the slow server is cancelled, and only the other one is asked again.
+    // Only this server is asked again.
     assert_eq!(requests_after_edit(&slow), 1);
     slow.release("slow");
     wait_for_status(&mut app, "answered").await;
-    wait_for(&mut app, "diagnostics", |app| {
-        !focused(app).pull_diagnostic_controller.is_running()
-    })
-    .await;
-    let messages: Vec<_> = focused(&app)
+    wait_for(&mut app, "diagnostics", |app| !is_pulling_diagnostics(app)).await;
+    let mut messages: Vec<_> = focused(&app)
         .diagnostics()
         .iter()
         .map(|diagnostic| diagnostic.message.as_str())
         .collect();
-    assert_eq!(messages, ["inter"]);
+    messages.sort_unstable();
+    assert_eq!(messages, ["inter", "slow"]);
+}
+
+// LSP-03
+#[tokio::test(flavor = "multi_thread")]
+async fn diagnostics_are_requested_again_if_the_server_asks_for_it() {
+    let dir = tempdir();
+    let file = write(&dir, "file.lsptest", "x\n");
+    let cancelled = json!({
+        "code": -32802, "message": "cancelled", "data": { "retriggerRequest": true }
+    });
+    let server = Server::new(
+        &dir,
+        "a",
+        pull_diagnostics(false),
+        json!({ "textDocument/diagnostic": [[{ "error": cancelled }], [report("retried")]] }),
+    );
+    let mut app = open(&file, &[&server]).await;
+    wait_for(&mut app, "diagnostics", |app| {
+        focused(app).diagnostics().len() == 1
+    })
+    .await;
+    assert_eq!(focused(&app).diagnostics()[0].message, "retried");
 }
 
 /// Returns whether a versioned edit was applied and how many diagnostics are shown.

@@ -38,6 +38,7 @@ pub struct Menu<T: Item> {
     viewport: (u16, u16),
     recalculate: bool,
     auto_close: bool,
+    accept_on_enter: bool,
 }
 
 impl<T: Item> Menu<T> {
@@ -63,6 +64,7 @@ impl<T: Item> Menu<T> {
             viewport: (0, 0),
             recalculate: true,
             auto_close: false,
+            accept_on_enter: true,
         }
     }
 
@@ -133,6 +135,12 @@ impl<T: Item> Menu<T> {
 
     pub fn auto_close(mut self, auto_close: bool) -> Self {
         self.auto_close = auto_close;
+        self
+    }
+
+    /// Whether Enter accepts the highlighted item, like Ctrl-y. On by default.
+    pub fn accept_on_enter(mut self, accept_on_enter: bool) -> Self {
+        self.accept_on_enter = accept_on_enter;
         self
     }
 
@@ -233,6 +241,18 @@ impl<T: Item + PartialEq> Menu<T> {
 
 use super::PromptEvent as MenuEvent;
 
+impl<T: Item> Menu<T> {
+    /// Runs the highlighted item. Returns false if there is none. The caller closes the menu.
+    pub fn accept(&mut self, editor: &mut Editor) -> bool {
+        let selection = self.selection();
+        let accepted = selection.is_some();
+        if accepted {
+            (self.callback_fn)(editor, selection, MenuEvent::Validate);
+        }
+        accepted
+    }
+}
+
 impl<T: Item + 'static> Component for Menu<T> {
     fn handle_event(&mut self, event: &Event, cx: &mut Context) -> EventResult {
         let event = match event {
@@ -298,19 +318,23 @@ impl<T: Item + 'static> Component for Menu<T> {
                 (self.callback_fn)(cx.editor, self.selection(), MenuEvent::Update);
                 return EventResult::Consumed(None);
             }
-            // NOTE: `EditorView::handle_event` sends exactly this key to accept a previewed
-            // completion. If you change only this one, it compiles, but language servers get out of
-            // sync with the buffer. It is also the accept key of code actions and `Select` dialogs.
-            // See docs/assumptions/ui.md
+            // NOTE: completion, code actions and `Select` dialogs share these keys. See
+            // docs/assumptions/ui.md
             ctrl!('y') => {
-                if let Some(selection) = self.selection() {
-                    (self.callback_fn)(cx.editor, Some(selection), MenuEvent::Validate);
-                    return EventResult::Consumed(close_fn);
+                return if self.accept(cx.editor) {
+                    EventResult::Consumed(close_fn)
                 } else {
                     // BUG: insert mode then types the "y", because Ctrl-y has no binding there.
                     // Nothing is highlighted until the first Ctrl-n. See docs/assumptions/ui.md
-                    return EventResult::Ignored(close_fn);
-                }
+                    EventResult::Ignored(close_fn)
+                };
+            }
+            key!(Enter) if self.accept_on_enter => {
+                return if self.accept(cx.editor) {
+                    EventResult::Consumed(close_fn)
+                } else {
+                    EventResult::Ignored(close_fn)
+                };
             }
             // KeyEvent {
             //     code: KeyCode::Char(c),
@@ -322,11 +346,10 @@ impl<T: Item + 'static> Component for Menu<T> {
 
             // / -> edit_filter?
             //
-            // enter confirms the match and closes the menu
             // typing filters the menu
             // if we run out of options the menu closes itself
-            // BUG: this fork accepts with Ctrl-y, so Enter and Tab end up here. In a `Select`
-            // dialog they decline the highlighted choice and then reach the layer below. See
+            // BUG: this fork does not use Tab in menus, so it ends up here. In a `Select` dialog it
+            // declines the highlighted choice and then reaches the layer below. See
             // docs/assumptions/ui.md
             _ if self.auto_close => {
                 (self.callback_fn)(cx.editor, self.selection(), MenuEvent::Abort);

@@ -25,7 +25,7 @@ Both end with the page to read. To list all of them: `grep -rn 'docs/assumptions
 
 ## The same few mistakes keep coming back
 
-- **A key or name is repeated as a literal somewhere else.** Keys in `Menu`, command names, theme keys, language names.
+- **A key or name is repeated as a literal somewhere else.** Command names, theme keys, language names.
   Search for the literal before you change it.
 - **Text changes while a completion is previewed.** The preview is in the buffer, but language servers do not know about it.
   Accept or clear it before any other edit.

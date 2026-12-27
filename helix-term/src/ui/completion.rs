@@ -315,7 +315,8 @@ impl Completion {
             }
         });
 
-        let popup = Popup::new(Self::ID, menu)
+        // Enter should type a newline
+        let popup = Popup::new(Self::ID, menu.accept_on_enter(false))
             .with_scrollbar(false)
             .ignore_escape_key(true);
 
@@ -466,6 +467,11 @@ impl Completion {
         // another item than the one previewed in the text. Accepting then inserts that one.
         // See docs/assumptions/lsp.md.
         menu.ensure_cursor_in_bounds();
+    }
+
+    /// Accepts the highlighted item. Returns false if there is none.
+    pub fn accept(&mut self, editor: &mut Editor) -> bool {
+        self.popup.contents_mut().accept(editor)
     }
 
     pub fn is_empty(&self) -> bool {

@@ -228,7 +228,9 @@ pub struct Document {
     pub document_highlight_controllers: HashMap<ViewId, TaskController>,
     /// Per-view task controllers for canceling in-flight code action requests.
     pub code_action_controllers: HashMap<ViewId, TaskController>,
-    pub pull_diagnostic_controller: TaskController,
+    /// Per-server task controllers for canceling in-flight pull diagnostics requests. Not every
+    /// request asks all servers, so they must not share a controller.
+    pub pull_diagnostic_controllers: HashMap<LanguageServerId, TaskController>,
     pub document_link_controller: TaskController,
 
     // NOTE: this field should eventually go away - we should use the Editor's syn_loader instead
@@ -809,7 +811,7 @@ impl Document {
             code_action_controllers: HashMap::new(),
             syn_loader,
             previous_diagnostic_ids: HashMap::new(),
-            pull_diagnostic_controller: TaskController::new(),
+            pull_diagnostic_controllers: HashMap::new(),
             document_link_controller: TaskController::new(),
         }
     }

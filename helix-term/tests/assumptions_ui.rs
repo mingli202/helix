@@ -226,7 +226,7 @@ fn press_in(compositor: &mut Compositor, cx: &mut Context, key: &str) -> bool {
 
 // UI-01
 #[tokio::test(flavor = "multi_thread")]
-async fn pasting_over_a_previewed_completion_loses_the_paste() {
+async fn pasting_accepts_a_previewed_completion() {
     let (_dir, file) = completion_dir();
     let mut app = open(&file);
 
@@ -249,15 +249,47 @@ async fn pasting_over_a_previewed_completion_loses_the_paste() {
     assert_eq!(text(&app), "./alpha.rs\n");
     assert_eq!(*server_text.lock().unwrap(), Some(Rope::from("./al\n")));
 
-    // BUG: the paste should accept the preview first, as typing does. The server gets a change
-    // for a text that it never saw.
     paste(&mut app, "ZZ").await;
     assert_eq!(text(&app), "./alpha.rsZZ\n");
-    assert_eq!(*server_text.lock().unwrap(), None);
-
-    // BUG: the next key accepts the preview, which goes back to the text before it.
     press(&mut app, "q").await;
-    assert_eq!(text(&app), "./alpha.rsq\n");
+    assert_eq!(text(&app), "./alpha.rsZZq\n");
+    assert_eq!(
+        *server_text.lock().unwrap(),
+        Some(Rope::from("./alpha.rsZZq\n"))
+    );
+}
+
+// UI-01
+#[tokio::test(flavor = "multi_thread")]
+async fn pasting_closes_a_completion_menu_without_a_preview() {
+    let (_dir, file) = completion_dir();
+    let mut app = open(&file);
+    press(&mut app, OPEN_COMPLETION).await;
+    assert!(app.editor.last_completion.is_some());
+    paste(&mut app, " ZZ").await;
+    assert!(app.editor.last_completion.is_none());
+    assert_eq!(text(&app), "./al ZZ\n");
+}
+
+// UI-06
+#[tokio::test(flavor = "multi_thread")]
+async fn enter_in_a_completion_menu_types_a_newline() {
+    let (_dir, file) = completion_dir();
+    let mut app = open(&file);
+    press(&mut app, OPEN_COMPLETION).await;
+    assert!(app.editor.last_completion.is_some());
+    press(&mut app, "<ret>").await;
+    assert_eq!(text(&app), "./al\n\n");
+}
+
+// UI-06
+#[tokio::test(flavor = "multi_thread")]
+async fn enter_accepts_a_previewed_completion_and_types_a_newline() {
+    let (_dir, file) = completion_dir();
+    let mut app = open(&file);
+    press(&mut app, OPEN_COMPLETION).await;
+    press(&mut app, "<C-n><ret>").await;
+    assert_eq!(text(&app), "./alpha.rs\n\n");
 }
 
 // UI-02
@@ -383,10 +415,11 @@ async fn accepting_a_completion_without_a_highlighted_item_types_a_letter() {
 
 // UI-06
 #[tokio::test(flavor = "multi_thread")]
-async fn enter_and_tab_cancel_a_select_dialog_and_reach_the_layer_below() {
+async fn tab_cancels_a_select_dialog_and_reaches_the_layer_below() {
     with_compositor(|compositor, cx| {
         for (key, event, consumed) in [
-            ("ret", PromptEvent::Abort, false),
+            ("ret", PromptEvent::Validate, true),
+            // BUG: should not decline the highlighted choice.
             ("tab", PromptEvent::Abort, false),
             ("C-y", PromptEvent::Validate, true),
         ] {
@@ -405,10 +438,10 @@ async fn enter_and_tab_cancel_a_select_dialog_and_reach_the_layer_below() {
 
 // UI-06
 #[tokio::test(flavor = "multi_thread")]
-async fn enter_closes_a_popup_menu_without_running_the_highlighted_item() {
+async fn enter_runs_the_highlighted_item_of_a_popup_menu() {
     with_compositor(|compositor, cx| {
         // built like the code action menu
-        for (key, runs) in [("ret", false), ("C-y", true)] {
+        for (key, runs) in [("ret", true), ("C-y", true), ("tab", false)] {
             let ran = Rc::new(RefCell::new(false));
             let log = ran.clone();
             let mut menu = Menu::new(vec![Item("fix")], (), move |_, _, event| {
@@ -457,12 +490,23 @@ async fn open_untrusted(app: &mut Application, dir: &Path) {
 
 // UI-06
 #[tokio::test(flavor = "multi_thread")]
-async fn enter_declines_the_workspace_trust_prompt_for_the_session() {
+async fn enter_accepts_the_workspace_trust_prompt() {
     let (_dir, path) = untrusted_workspace();
     let mut app = app("", "#[|]#\n");
     open_untrusted(&mut app, &path).await;
     // "Trust" is highlighted
     press(&mut app, "<ret>").await;
+    assert!(is_trusted(&app));
+}
+
+// UI-06
+#[tokio::test(flavor = "multi_thread")]
+async fn tab_declines_the_workspace_trust_prompt_for_the_session() {
+    let (_dir, path) = untrusted_workspace();
+    let mut app = app("", "#[|]#\n");
+    open_untrusted(&mut app, &path).await;
+    // BUG: should not decline
+    press(&mut app, "<tab>").await;
     assert!(!is_trusted(&app));
     assert!(app.editor.get_status().is_none());
 
@@ -488,7 +532,7 @@ async fn ctrl_y_accepts_the_workspace_trust_prompt() {
 
 // UI-06
 #[tokio::test(flavor = "multi_thread")]
-async fn enter_in_a_dialog_also_types_a_newline_in_insert_mode() {
+async fn enter_in_a_dialog_does_not_reach_insert_mode() {
     let mut app = app("", "#[a|]#\n");
     press(&mut app, "i").await;
     on_main_loop(&mut app, |_, compositor| {
@@ -496,7 +540,7 @@ async fn enter_in_a_dialog_also_types_a_newline_in_insert_mode() {
     })
     .await;
     press(&mut app, "<ret>").await;
-    assert_eq!(text(&app), "\na\n");
+    assert_eq!(text(&app), "a\n");
 }
 
 // UI-08
@@ -545,42 +589,90 @@ const JK: &str = "insert.j = { k = 'normal_mode' }";
 
 // UI-09
 #[tokio::test(flavor = "multi_thread")]
-async fn a_control_key_after_a_pending_insert_mapping_types_its_letter() {
+async fn a_control_key_after_a_pending_insert_mapping_runs_its_command() {
     let mut app = app(JK, "abc #[d|]#ef\n");
     press(&mut app, "ij<C-w>").await;
-    // BUG: should delete the word before the cursor.
-    assert_eq!(text(&app), "abc jwdef\n");
+    // deletes the word before the cursor, which is the `j`
+    assert_eq!(text(&app), "abc def\n");
 }
 
 // UI-09
 #[tokio::test(flavor = "multi_thread")]
-async fn escape_after_a_pending_insert_mapping_stays_in_insert_mode() {
+async fn escape_after_a_pending_insert_mapping_leaves_insert_mode() {
     let mut app = app(JK, "#[a|]#\n");
     press(&mut app, "ij<esc>").await;
     assert_eq!(text(&app), "ja\n");
-    // BUG: Escape should leave insert mode.
-    assert_eq!(app.editor.mode(), Mode::Insert);
-    press(&mut app, "<esc>").await;
+    assert_eq!(app.editor.mode(), Mode::Normal);
+    press(&mut app, "gh.").await;
+    assert_eq!(text(&app), "jja\n");
     assert_eq!(app.editor.mode(), Mode::Normal);
 }
 
 // UI-09
 #[tokio::test(flavor = "multi_thread")]
-async fn accepting_a_completion_puts_a_pending_key_behind_it() {
-    let (_dir, file) = completion_dir();
-    let mut app = builder(JK).with_file(&file, None).build().unwrap();
-    press(&mut app, OPEN_COMPLETION).await;
-    press(&mut app, "j").await;
-    press(&mut app, "<C-n><C-y>").await;
-    assert_eq!(text(&app), "./alpha.rs\n");
-    // BUG: the `j` was typed before the completion.
-    press(&mut app, ";").await;
-    assert_eq!(text(&app), "./alpha.rsj;\n");
+async fn a_finished_insert_mapping_still_works_after_pending_keys() {
+    let mut app = app(JK, "#[a|]#\n");
+    press(&mut app, "ijjk").await;
+    assert_eq!(text(&app), "ja\n");
+    assert_eq!(app.editor.mode(), Mode::Normal);
 }
 
 // UI-09
 #[tokio::test(flavor = "multi_thread")]
-async fn a_special_key_after_a_pending_insert_mapping_runs_without_events() {
+async fn a_key_sequence_after_a_pending_insert_mapping_runs() {
+    let keys = format!("{JK}\ninsert.F2 = ['insert_newline', 'normal_mode']");
+    let mut app = app(&keys, "#[a|]#\n");
+    press(&mut app, "ij<F2>").await;
+    assert_eq!(text(&app), "j\na\n");
+    assert_eq!(app.editor.mode(), Mode::Normal);
+}
+
+// UI-09
+#[tokio::test(flavor = "multi_thread")]
+async fn several_pending_insert_keys_are_all_typed() {
+    // After `jj`, both keys are pending, and the second one can start the mapping again.
+    let mut app = app("insert.j.j.x = 'normal_mode'", "#[a|]#\n");
+    press(&mut app, "ijjb").await;
+    assert_eq!(text(&app), "jjba\n");
+    press(&mut app, "jj").await;
+    paste(&mut app, "Z").await;
+    assert_eq!(text(&app), "jjbjjZa\n");
+    press(&mut app, "jjjx").await;
+    assert_eq!(text(&app), "jjbjjZja\n");
+    assert_eq!(app.editor.mode(), Mode::Normal);
+}
+
+// UI-09
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pending_key_is_typed_before_the_completion_menu_takes_a_key() {
+    let (_dir, file) = completion_dir();
+    let mut app = builder(JK).with_file(&file, None).build().unwrap();
+    press(&mut app, OPEN_COMPLETION).await;
+    press(&mut app, "j").await;
+    // nothing starts with "alj", so typing the `j` closes the menu
+    press(&mut app, "<end>").await;
+    assert_eq!(text(&app), "./alj\n");
+    assert!(app.editor.last_completion.is_none());
+}
+
+// UI-09
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pending_key_filters_the_completion_menu() {
+    let dir = dir_with(&["alpha.rs", "aljx.rs"]);
+    let file = dir.path().join("doc.rs");
+    std::fs::write(&file, "./al\n./al\n").unwrap();
+    let mut app = builder(JK).with_file(&file, None).build().unwrap();
+    press(&mut app, OPEN_COMPLETION).await;
+    press(&mut app, "j").await;
+    press(&mut app, "<C-n><C-y>;<esc>").await;
+    assert_eq!(text(&app), "./aljx.rs;\n./al\n");
+    press(&mut app, "jgh4l.").await;
+    assert_eq!(text(&app), "./aljx.rs;\n./aljx.rs;\n");
+}
+
+// UI-09
+#[tokio::test(flavor = "multi_thread")]
+async fn a_special_key_after_a_pending_insert_mapping_runs_with_events() {
     static SWITCHES: AtomicUsize = AtomicUsize::new(0);
     // Leaves insert mode with a key that has no letter, like Escape with other bindings.
     let keys = format!("{JK}\ninsert.F2 = 'normal_mode'");
@@ -602,8 +694,7 @@ async fn a_special_key_after_a_pending_insert_mapping_runs_without_events() {
     assert_eq!(SWITCHES.load(SeqCst), 1);
     press(&mut app, "ij<F2>").await;
     assert_eq!(app.editor.mode(), Mode::Normal);
-    // BUG: auto-save and signature help are not told that insert mode ended.
-    assert_eq!(SWITCHES.load(SeqCst), 1);
+    assert_eq!(SWITCHES.load(SeqCst), 2);
 }
 
 // UI-10
@@ -662,13 +753,15 @@ async fn clicks_and_pastes_run_what_is_bound_to_null() {
 
 // UI-12
 #[tokio::test(flavor = "multi_thread")]
-async fn a_paste_drops_a_pending_insert_key() {
+async fn a_paste_or_click_keeps_a_pending_insert_key() {
     let mut app = app(JK, "#[a|]#\n");
     press(&mut app, "ij").await;
     paste(&mut app, "Z").await;
     press(&mut app, "<esc>").await;
-    // BUG: should be "jZa".
-    assert_eq!(text(&app), "Za\n");
+    assert_eq!(text(&app), "jZa\n");
+    press(&mut app, "ij").await;
+    click(&mut app, 6, 0).await;
+    assert_eq!(text(&app), "jZja\n");
 }
 
 /// An idle timeout that is much longer than the 150 ms after which previews are highlighted.

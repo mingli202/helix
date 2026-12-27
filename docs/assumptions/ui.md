@@ -3,56 +3,44 @@ How keys, pastes and clicks reach the editor view, and how menus, prompts, picke
 
 Waiting keys are always handled before jobs. A macro or fast typing runs completely before a job that its first key started. Several entries below follow from this.
 
-## `EditorView` accepts a previewed completion by sending the menu its accept key
-While you move through the completion menu, the highlighted item is already in the text, but language servers have not been told. Before any other edit, the preview has to be accepted or taken out again. `EditorView::handle_event` in `helix-term/src/ui/editor.rs` does this by sending the completion menu a made-up key, `ctrl!('y')`. This must be the accept key of `Menu::handle_event` in `helix-term/src/ui/menu.rs`.
+## Every edit in insert mode has to accept or undo a previewed completion first
+While you move through the completion menu, the highlighted item is already in the text, but language servers have not been told. If something else changes the text on top of the preview, language servers get a change for a text they never saw, and a later key can go back to the text before the preview.
 
-This broke once. The fork changed the accept key in `Menu` from Enter to Ctrl-y (commit d2a1ab9a), but `EditorView` still sent Enter. The menu ignored it, so the next key was typed on top of the preview, and language servers had a different text than the buffer. It compiled and no test failed. Commit 49a81c2c fixed it.
+So a new way to change the text in insert mode has to call one of these first (both in `helix-term/src/ui/editor.rs`):
 
-Always change both places together. Better, give `Menu` an `accept` method and call it from both, so that no key is involved.
+- `accept_previewed_completion` keeps the preview, as typing and pasting do.
+- `clear_completion` undoes it, as a click does.
 
-**Confirmed by:** test `typing_accepts_previewed_completion` in `helix-term/tests/test/completion.rs`. It fails if only the key in `Menu` is changed (tried in a copy of the repo).
+This broke twice. `EditorView` used to accept by sending the menu a made-up Enter key, and the fork changed the accept key in `Menu` to Ctrl-y (commit d2a1ab9a). It compiled and no test failed. It now calls `Menu::accept`, so the keys of the menu no longer matter here. Pasting did not accept the preview at all.
 
-## Only key presses accept a previewed completion, a paste does not
-**Known bug:** the `Event::Paste` branch of `EditorView::handle_event` in `helix-term/src/ui/editor.rs` ignores the completion. `handle_non_key_input` sounds as if it cancels everything that is pending, but it only cancels pending keys.
+**Confirmed by:** tests `pasting_accepts_a_previewed_completion`, `pasting_closes_a_completion_menu_without_a_preview`, and `typing_accepts_previewed_completion` in `helix-term/tests/test/completion.rs`
 
-1. Highlight a completion with Ctrl-n.
-2. Paste from the terminal. The text goes on top of the preview. Language servers get a change for a text they never saw.
-3. Type any character. The preview is now accepted, which first goes back to the text before it. The paste is gone.
+## The first key of an insert mode mapping waits, and has to be typed before anything else happens
+This matters if you leave insert mode with `jk`, that is with `[keys.insert] j = { k = "normal_mode" }`. After `j`, Helix waits for the next key and does not show the `j` yet. If the mapping is not finished, the `j` is text.
 
-This is the same mistake as the one above, by another route. Every new way to change the text in insert mode needs to accept or undo the preview first. `clear_completion` undoes it, the made-up accept key accepts it.
+These places in `helix-term/src/ui/editor.rs` type the waiting keys first, and then handle the new input as if nothing had been waiting:
 
-**Confirmed by:** test `pasting_over_a_previewed_completion_loses_the_paste`
+- `insert_mode`, for the next key.
+- The `Event::Key` branch of `handle_event`, before the completion menu can take the key. The menu is only updated by a callback, so the key is handled again after that.
+- `handle_non_key_input`, for clicks, scrolling and pastes. This also closes the completion menu.
+- `command_mode`, when `.` repeats an accepted completion.
 
-## After the first key of an insert mode mapping, the next key is not handled normally
-This matters if you leave insert mode with `jk`, that is with `[keys.insert] j = { k = "normal_mode" }`. After `j`, Helix waits for the next key and does not show the `j` yet. If the next key is not `k`, `insert_mode` in `helix-term/src/ui/editor.rs` gets `KeymapResult::Cancelled` with the waiting keys and types them.
+If you add another kind of input, call `flush_pending_keys` first. In insert mode, do not use the keys in `KeymapResult::Cancelled`: `Keymaps::get` leaves Escape out of them. `take_cancelled` in `helix-term/src/keymap.rs` avoids that result.
 
-**Known bug:** this only works if the next key is a plain character:
+**Confirmed by:** tests `a_control_key_after_a_pending_insert_mapping_runs_its_command`, `escape_after_a_pending_insert_mapping_leaves_insert_mode`, `a_finished_insert_mapping_still_works_after_pending_keys`, `a_key_sequence_after_a_pending_insert_mapping_runs`, `several_pending_insert_keys_are_all_typed`, `a_pending_key_is_typed_before_the_completion_menu_takes_a_key`, `a_pending_key_filters_the_completion_menu`, `a_paste_or_click_keeps_a_pending_insert_key`, `a_special_key_after_a_pending_insert_mapping_runs_with_events`
 
-- `j`, then Ctrl-w types `jw` instead of deleting a word. The same happens with every Ctrl or Alt key, because `KeyEvent::char` ignores modifiers.
-- `j`, then Escape types the `j` but stays in insert mode. You have to press Escape twice, for example after the word "obj". `Keymaps::get` in `helix-term/src/keymap.rs` leaves the Escape out of the list, and `insert_mode` does not know about it.
-- `j` with the completion menu open, then Ctrl-n and Ctrl-y: the menu takes these keys, and the `j` keeps waiting. It is inserted after the accepted completion, together with your next character.
-- `j`, then a paste or a click: the `j` is lost. See the entry on `null` below.
-- Other keys, like F2, do run their command, but without the `PostCommand` and `OnModeSwitch` events. If such a key leaves insert mode, auto-save and signature help are not told. A key bound to a list of commands does nothing (code trace).
+## Dialogs, code actions and completion share the keys of `Menu`
+`Select` (`helix-term/src/ui/select.rs`), the code action menu (`helix-term/src/commands/lsp.rs`) and completion are all built on `Menu`. If you change a key in `Menu::handle_event`, check all three. Ctrl-y accepts in all of them. Enter accepts too, except in completion, which turns this off with `accept_on_enter(false)`. There, Enter types a newline, after accepting the highlighted item if there is one.
 
-Handle the waiting keys first, and then pass the last key through the normal path. Use `unmodified_char` to decide what is text.
+A `Select` treats every key that `Menu` does not know as "cancel", closes, and also passes the key on to the layer below.
 
-**Confirmed by:** tests `a_control_key_after_a_pending_insert_mapping_types_its_letter`, `escape_after_a_pending_insert_mapping_stays_in_insert_mode`, `accepting_a_completion_puts_a_pending_key_behind_it`, `a_paste_drops_a_pending_insert_key`, `a_special_key_after_a_pending_insert_mapping_runs_without_events`
+**Known bug,** specific to this fork: Tab is such a key, since the fork removed it from `Menu`.
 
-## Dialogs and code actions share the accept key of the completion menu
-`Select` (`helix-term/src/ui/select.rs`) and the code action menu are built on `Menu`. When this fork moved accept to Ctrl-y and removed Tab, they changed too. A `Select` treats every key that `Menu` does not know as "cancel", closes, and also passes the key on to the layer below. Enter and Tab are now such keys.
+- "Trust this workspace?" (`helix-term/src/handlers/workspace_trust.rs`): Tab declines. There is no message, and Helix does not ask again in this session.
+- Questions from a language server (`ShowMessageRequest` in `helix-term/src/application.rs`): Tab answers `null`, which means "dismissed".
+- Code actions: Tab closes the menu and then jumps forward in the jump list.
 
-**Known bug,** specific to this fork, if you expect Enter to accept:
-
-- "Trust this workspace?" (`helix-term/src/handlers/workspace_trust.rs`): "Trust" is highlighted, but Enter declines. There is no message, and Helix does not ask again in this session. The local config is not loaded. With `workspace-trust.level = "none"` no language servers start either.
-- Questions from a language server (`ShowMessageRequest` in `helix-term/src/application.rs`): Enter answers `null`, which means "dismissed".
-- Code actions (`helix-term/src/commands/lsp.rs`): Enter closes the menu without running anything. Tab closes it and then jumps forward in the jump list.
-- In insert mode, Enter also types a newline into the file.
-
-No dialog says that Ctrl-y accepts. A comment in `menu.rs` still says that Enter does.
-
-When you change a key in `Menu`, check all users: completion, code actions, `Select`.
-
-**Confirmed by:** tests `enter_and_tab_cancel_a_select_dialog_and_reach_the_layer_below`, `enter_declines_the_workspace_trust_prompt_for_the_session`, `ctrl_y_accepts_the_workspace_trust_prompt`, `enter_in_a_dialog_also_types_a_newline_in_insert_mode`, `enter_closes_a_popup_menu_without_running_the_highlighted_item`; code trace for the `null` reply (`Abort` is the only event that maps to it)
+**Confirmed by:** tests `tab_cancels_a_select_dialog_and_reaches_the_layer_below`, `tab_declines_the_workspace_trust_prompt_for_the_session`, `enter_accepts_the_workspace_trust_prompt`, `ctrl_y_accepts_the_workspace_trust_prompt`, `enter_in_a_dialog_does_not_reach_insert_mode`, `enter_runs_the_highlighted_item_of_a_popup_menu`, `enter_in_a_completion_menu_types_a_newline`, `enter_accepts_a_previewed_completion_and_types_a_newline`; code trace for the `null` reply (`Abort` is the only event that maps to it)
 
 ## Explorer keys open their prompt too late for the keys that follow
 **Known bug,** specific to this fork: Ctrl-x (delete), Ctrl-r (rename) and Ctrl-c (new file) in the file explorer open their prompt from a job (`explorer_delete_file`, `explorer_rename` and `explorer_new_file` in `helix-term/src/ui/mod.rs`). Until the job runs, keys still go to the explorer. If you type `<C-x>y<ret>` quickly, or use it in a macro, nothing is deleted. The `y` filters the list, and Enter opens the file that matches.
@@ -105,7 +93,7 @@ Use `unmodified_char` there. Until then, a new key for a menu or popup needs an 
 **Confirmed by:** tests `control_keys_without_a_binding_type_their_letter`, `accepting_a_completion_without_a_highlighted_item_types_a_letter`
 
 ## Dialogs with the same id do not replace each other
-**Known bug:** `Compositor::replace_or_push` in `helix-term/src/compositor.rs` looks for a layer that returns the id from its `id()` method. `Select` has no such method. A second question from a language server is therefore put on top of the first, and one unknown key, like Enter, cancels both, including the one you have not read yet.
+**Known bug:** `Compositor::replace_or_push` in `helix-term/src/compositor.rs` looks for a layer that returns the id from its `id()` method. `Select` has no such method. A second question from a language server is therefore put on top of the first, and one unknown key, like Tab, cancels both, including the one you have not read yet.
 
 Do not just add `id()` to `Select`. The first dialog would then be replaced without running its callback, and its language server would never get an answer.
 
@@ -160,11 +148,11 @@ Call `required_size` in the `replace_*` functions too.
 ## Clicks and pastes send a `null` key through the keymap
 `handle_non_key_input` in `helix-term/src/ui/editor.rs` uses this to cancel pending keys. Its comment says that the key never triggers a mapping. That is wrong: `null` is a key name that the book lists.
 
-**Known bug:** with `null = "delete_char_forward"`, every click deletes a character. Also, the waiting keys that come back are dropped. In insert mode those are text that you typed, such as the `j` of `jk`.
+**Known bug:** with `null = "delete_char_forward"`, every click deletes a character.
 
 Every `on_next_key` callback gets this `null` key too. It has to treat a key it does not know as "cancel" and clean up, as the jump labels do.
 
-**Confirmed by:** tests `clicks_and_pastes_run_what_is_bound_to_null`, `a_paste_drops_a_pending_insert_key`; code trace for the callbacks
+**Confirmed by:** test `clicks_and_pastes_run_what_is_bound_to_null`; code trace for the callbacks
 
 ## Replaying register `@` skips keys that are bound to macros
 **Known bug:** while a macro binding runs, `@` is marked as replaying, to stop recursion. `@` is also the default register of `Q` and `q`. If you record a macro and use a key like `Z = "@x"` in it, `q` skips that key and runs the rest. For `Zd` this deletes one character instead of the line. The error message is gone after the next key. Recording to another register works.

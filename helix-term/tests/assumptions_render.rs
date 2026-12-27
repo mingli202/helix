@@ -416,7 +416,7 @@ impl menu::Item for Item {
 
 // RENDER-09
 #[tokio::test(flavor = "multi_thread")]
-async fn menus_ignore_tab_and_enter() {
+async fn the_completion_menu_ignores_tab_and_enter() {
     for supersede_menu in [false, true] {
         let config = config(|config| {
             config.smart_tab.as_mut().unwrap().supersede_menu = supersede_menu;
@@ -427,7 +427,9 @@ async fn menus_ignore_tab_and_enter() {
             scroll: None,
             jobs: &mut Jobs::new(),
         };
-        let mut menu = Menu::new(vec![Item("a"), Item("b")], (), |_, _, _| ());
+        // built like the completion menu
+        let mut menu =
+            Menu::new(vec![Item("a"), Item("b")], (), |_, _, _| ()).accept_on_enter(false);
 
         for key in parse_macro("<tab><S-tab><ret>").unwrap() {
             let result = menu.handle_event(&Event::Key(key), &mut cx);

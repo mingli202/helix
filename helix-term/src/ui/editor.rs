@@ -1,7 +1,6 @@
 use crate::{
     commands::{self, OnKeyCallback, OnKeyCallbackKind},
     compositor::{Component, Context, Event, EventResult},
-    ctrl,
     events::{OnModeSwitch, PostCommand},
     handlers::completion::CompletionItem,
     key,
@@ -1081,39 +1080,66 @@ impl EditorView {
     }
 
     fn insert_mode(&mut self, cx: &mut commands::Context, event: KeyEvent) {
-        if let Some(keyresult) = self.handle_keymap_event(Mode::Insert, cx, event) {
-            match keyresult {
-                KeymapResult::NotFound => {
-                    if !self.on_next_key(OnKeyCallbackKind::Fallback, cx, event) {
-                        // BUG: `char()` ignores Ctrl and Alt, so a key without a binding types its
-                        // letter. This fork's Ctrl-y, Ctrl-f and Ctrl-b do that when no menu or
-                        // popup takes them. `unmodified_char()` does not have this problem. See
-                        // docs/assumptions/ui.md
-                        if let Some(ch) = event.char() {
-                            commands::insert::insert_char(cx, ch)
-                        }
-                    }
-                }
-                // BUG: with `j = { k = "normal_mode" }`, `j` and then Ctrl-w types "jw", since
-                // `char()` ignores modifiers. Escape is not in `pending` and is lost. Commands run
-                // without `PostCommand` and `OnModeSwitch`, and key sequences are dropped. See
-                // docs/assumptions/ui.md
-                KeymapResult::Cancelled(pending) => {
-                    for ev in pending {
-                        match ev.char() {
-                            Some(ch) => commands::insert::insert_char(cx, ch),
-                            None => {
-                                if let KeymapResult::Matched(command) =
-                                    self.keymaps.get(Mode::Insert, ev)
-                                {
-                                    command.execute(cx);
-                                }
-                            }
-                        }
-                    }
-                }
-                _ => unreachable!(),
+        // The pending keys can leave a new, shorter mapping pending
+        loop {
+            let pending = self.keymaps.take_cancelled(Mode::Insert, event);
+            if pending.is_empty() {
+                break;
             }
+            self.type_pending_keys(cx, pending);
+        }
+
+        // `Cancelled` is not possible, since `take_cancelled` left nothing to cancel
+        if let Some(KeymapResult::NotFound) = self.handle_keymap_event(Mode::Insert, cx, event) {
+            if !self.on_next_key(OnKeyCallbackKind::Fallback, cx, event) {
+                // BUG: `char()` ignores Ctrl and Alt, so a key without a binding types its
+                // letter. This fork's Ctrl-y, Ctrl-f and Ctrl-b do that when no menu or
+                // popup takes them. `unmodified_char()` does not have this problem. See
+                // docs/assumptions/ui.md
+                if let Some(ch) = event.char() {
+                    commands::insert::insert_char(cx, ch)
+                }
+            }
+        }
+    }
+
+    /// Handles the keys of an insert mode mapping that was started but not finished, like the `j`
+    /// of `jk`. The first one only started the mapping, so it is text. The others are handled as
+    /// if they were pressed now. They can start a mapping themselves, so keys can be pending again
+    /// after this, but always fewer than before.
+    fn type_pending_keys(&mut self, cx: &mut commands::Context, pending: Vec<KeyEvent>) {
+        let mut pending = pending.into_iter();
+        if let Some(ch) = pending.next().and_then(|key| key.unmodified_char()) {
+            commands::insert::insert_char(cx, ch);
+        }
+        for key in pending {
+            self.insert_mode(cx, key);
+        }
+    }
+
+    /// Types all pending insert mode keys. Returns false if there were none.
+    fn flush_pending_keys(&mut self, cx: &mut commands::Context) -> bool {
+        let mut flushed = false;
+        while cx.editor.mode == Mode::Insert && !self.keymaps.pending().is_empty() {
+            let pending = self.keymaps.take_pending();
+            self.type_pending_keys(cx, pending);
+            flushed = true;
+        }
+        flushed
+    }
+
+    /// Accepts the previewed completion, if any, and closes the menu.
+    ///
+    /// NOTE: the preview isn't sent to language servers, so every edit in insert mode has to do
+    /// this (or call [`Self::clear_completion`]) first, or they get out of sync with the buffer.
+    /// See docs/assumptions/ui.md
+    ///
+    /// Returns the callback for the next key, see [`Self::clear_completion`].
+    fn accept_previewed_completion(&mut self, editor: &mut Editor) -> Option<OnKeyCallback> {
+        if self.completion.as_mut()?.accept(editor) {
+            self.clear_completion(editor)
+        } else {
+            None
         }
     }
 
@@ -1152,6 +1178,7 @@ impl EditorView {
                                 trigger_offset,
                                 changes,
                             } => {
+                                self.flush_pending_keys(cxt);
                                 let (view, doc) = current!(cxt.editor);
 
                                 if let Some(last_savepoint) = last_savepoint.as_deref() {
@@ -1300,9 +1327,13 @@ impl EditorView {
     fn handle_non_key_input(&mut self, cxt: &mut commands::Context) {
         cxt.editor.status_msg = None;
         cxt.editor.reset_idle_timer();
+        // The user typed the start of an insert mode mapping, so keep it.
+        if self.flush_pending_keys(cxt) {
+            // Our callers don't run the queued update of the menu.
+            self.clear_completion(cxt.editor);
+        }
         // BUG: `null` can be bound in the config, and then runs on every click, scroll and paste.
-        // The pending insert keys returned below are dropped, although the user typed them. See
-        // docs/assumptions/ui.md
+        // See docs/assumptions/ui.md
         // HACKS: create a fake key event that will never trigger any actual map
         // and therefore simply acts as "dismiss"
         let null_key_event = KeyEvent {
@@ -1586,9 +1617,10 @@ impl Component for EditorView {
 
         match event {
             Event::Paste(contents) => {
-                // BUG: does not accept a previewed completion first, as `Event::Key` does. Language
-                // servers get out of sync, and the next key removes the pasted text. See
-                // docs/assumptions/ui.md
+                self.accept_previewed_completion(cx.editor);
+                // Also close a menu without a preview. Accepting one of its items later would
+                // remove the pasted text.
+                self.clear_completion(cx.editor);
                 self.handle_non_key_input(&mut cx);
                 cx.count = cx.editor.count;
                 // BUG: not recorded in `last_insert`, so `.` leaves out pasted text. See
@@ -1629,55 +1661,59 @@ impl Component for EditorView {
                 if !self.on_next_key(OnKeyCallbackKind::PseudoPending, &mut cx, key) {
                     match mode {
                         Mode::Insert => {
-                            // BUG: a pending insert mapping is not looked at here. With a `jk`
-                            // mapping, a `j` before Ctrl-y is inserted after the accepted
-                            // completion. See docs/assumptions/ui.md
+                            // The menu must not take a key before the pending keys are in the text.
+                            // Typing them queues an update of the menu, so go on after that.
+                            if self.completion.is_some() {
+                                let pending = self.keymaps.take_cancelled(mode, key);
+                                if !pending.is_empty() {
+                                    self.type_pending_keys(&mut cx, pending);
+                                    let callbacks = take(&mut cx.callback);
+                                    return EventResult::Consumed(Some(Box::new(
+                                        move |compositor, cx| {
+                                            for callback in callbacks {
+                                                callback(compositor, cx)
+                                            }
+                                            let editor_view =
+                                                compositor.find::<EditorView>().unwrap();
+                                            if let EventResult::Consumed(Some(callback)) =
+                                                editor_view.handle_event(&Event::Key(key), cx)
+                                            {
+                                                callback(compositor, cx)
+                                            }
+                                        },
+                                    )));
+                                }
+                            }
+
                             // let completion swallow the event if necessary
                             let mut consumed = false;
                             if let Some(completion) = &mut self.completion {
-                                let res = {
-                                    // use a fake context here
-                                    let mut cx = Context {
-                                        editor: cx.editor,
-                                        jobs: cx.jobs,
-                                        scroll: None,
-                                    };
-
-                                    if let EventResult::Consumed(callback) =
-                                        completion.handle_event(event, &mut cx)
-                                    {
-                                        consumed = true;
-                                        Some(callback)
-                                    } else if let EventResult::Consumed(callback) =
-                                        // Accept the previewed completion, if any. This must be
-                                        // the accept key of `Menu`: the preview isn't sent to
-                                        // language servers, so typing on top of it desyncs them.
-                                        completion
-                                            .handle_event(
-                                                &Event::Key(ctrl!('y')),
-                                                &mut cx,
-                                            )
-                                    {
-                                        Some(callback)
-                                    } else {
-                                        None
-                                    }
+                                // use a fake context here
+                                let mut compositor_cx = Context {
+                                    editor: cx.editor,
+                                    jobs: cx.jobs,
+                                    scroll: None,
                                 };
-
-                                if let Some(callback) = res {
-                                    if callback.is_some() {
+                                match completion.handle_event(event, &mut compositor_cx) {
+                                    EventResult::Consumed(callback) => {
+                                        consumed = true;
                                         // NOTE: the callback is dropped on purpose. The completion
                                         // is not a layer, so running it would remove the editor
                                         // view. See docs/assumptions/ui.md
                                         // assume close_fn
-                                        if let Some(cb) = self.clear_completion(cx.editor) {
-                                            if consumed {
+                                        if callback.is_some() {
+                                            if let Some(cb) = self.clear_completion(cx.editor) {
                                                 cx.on_next_key_callback =
-                                                    Some((cb, OnKeyCallbackKind::Fallback))
-                                            } else {
-                                                self.on_next_key =
                                                     Some((cb, OnKeyCallbackKind::Fallback));
                                             }
+                                        }
+                                    }
+                                    EventResult::Ignored(_) => {
+                                        if let Some(cb) =
+                                            self.accept_previewed_completion(cx.editor)
+                                        {
+                                            self.on_next_key =
+                                                Some((cb, OnKeyCallbackKind::Fallback));
                                         }
                                     }
                                 }
