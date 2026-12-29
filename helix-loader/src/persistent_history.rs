@@ -73,6 +73,7 @@ fn persistent_history_path() -> PathBuf {
     data_dir().join("file_history.toml")
 }
 
+/// reads the history from the given history file path
 fn read_history<P: AsRef<Path>>(history_path: P) -> anyhow::Result<Vec<PersistentFileEntry>> {
     let s = match fs::read(history_path) {
         Ok(s) => s,
@@ -88,6 +89,7 @@ fn read_history<P: AsRef<Path>>(history_path: P) -> anyhow::Result<Vec<Persisten
     Ok(de.entry)
 }
 
+/// returns all history entries
 fn load_entries() -> anyhow::Result<Vec<PersistentFileEntry>> {
     let history_path = persistent_history_path();
     if let Some(parent) = history_path.parent() {
@@ -97,6 +99,7 @@ fn load_entries() -> anyhow::Result<Vec<PersistentFileEntry>> {
     read_history(history_path)
 }
 
+/// returns the history entries for the current workspace
 pub fn load_entries_for_current_workspace() -> anyhow::Result<Vec<PersistentFileEntry>> {
     let entries = load_entries()?;
     let workspace = find_workspace().0;
@@ -108,6 +111,8 @@ pub fn load_entries_for_current_workspace() -> anyhow::Result<Vec<PersistentFile
     Ok(filtered_entries)
 }
 
+/// loads the entries, updates it with the new entry, and writes back to the file
+/// msut be called with the lock file held
 fn write_entries<P: AsRef<Path>>(
     history_path: P,
     parent: &Path,
