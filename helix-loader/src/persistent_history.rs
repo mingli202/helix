@@ -3,14 +3,15 @@
 //! Stores visited files in a file on disk so that when opening back Helix one can go straight back
 //! to where they left off
 //!
-//! Keeps only 5 entries per workspace, and drops the oldest entry when max MAX_ENTRIES is reached.
+//! Keeps only MAX_PER_WORKSPACE entries per workspace, and drops the oldest entry when MAX_ENTRIES is
+//! reached.
 
 use std::{
     cmp::Reverse,
-    collections::HashMap,
     fs,
     io::{ErrorKind, Write},
     path::{Path, PathBuf},
+    sync::OnceLock,
     time::SystemTime,
 };
 
@@ -20,8 +21,20 @@ use tempfile::NamedTempFile;
 
 use crate::{data_dir, find_workspace};
 
-const MAX_PER_WORKSPACE: usize = 5;
+const MAX_PER_WORKSPACE: usize = 50;
 const MAX_ENTRIES: usize = 500;
+
+static HISTORY_FILE: OnceLock<PathBuf> = OnceLock::new();
+
+/// Uses another history file than the default one. Only the first call has an effect.
+pub fn initialize_history_file(path: PathBuf) {
+    HISTORY_FILE.set(path).ok();
+}
+
+/// Whether `initialize_history_file` was called
+pub fn has_custom_history_file() -> bool {
+    HISTORY_FILE.get().is_some()
+}
 
 #[derive(Serialize, Deserialize)]
 pub struct PersistentFileEntry {
@@ -43,7 +56,11 @@ struct History {
 }
 
 /// adds a new entry to the entries, dropping the oldest entry if full
+///
+/// Files that do not exist are counted separately, so that they don't push out files that do. They
+/// are kept because they may come back, for example when switching git branches.
 fn add_entry(entries: &mut Vec<PersistentFileEntry>, new_entry: PersistentFileEntry) {
+    let workspace = new_entry.workspace.clone();
     let old_entry = entries
         .iter_mut()
         .find(|entry| entry.workspace == new_entry.workspace && entry.path == new_entry.path);
@@ -59,9 +76,17 @@ fn add_entry(entries: &mut Vec<PersistentFileEntry>, new_entry: PersistentFileEn
 
     entries.sort_unstable_by_key(|entry| Reverse(entry.last_visited));
 
-    let mut workspace_entries: HashMap<PathBuf, usize> = HashMap::new();
+    // Only this workspace got a new entry, the others are already within the limit.
+    let (mut existing, mut missing) = (0, 0);
     entries.retain(|e| {
-        let n = workspace_entries.entry(e.workspace.clone()).or_default();
+        if e.workspace != workspace {
+            return true;
+        }
+        let n = if e.path.exists() {
+            &mut existing
+        } else {
+            &mut missing
+        };
         *n += 1;
         *n <= MAX_PER_WORKSPACE
     });
@@ -70,7 +95,10 @@ fn add_entry(entries: &mut Vec<PersistentFileEntry>, new_entry: PersistentFileEn
 
 /// the path to the file_history
 fn persistent_history_path() -> PathBuf {
-    data_dir().join("file_history.toml")
+    HISTORY_FILE
+        .get()
+        .cloned()
+        .unwrap_or_else(|| data_dir().join("file_history.toml"))
 }
 
 /// reads the history from the given history file path with the first being the most recent
@@ -206,16 +234,31 @@ mod tests {
     fn oldest_entries_are_dropped_per_workspace() {
         let mut entries = Vec::new();
         add_entry(&mut entries, entry("/other", "/other/x", 0));
-        for (i, path) in ["/w/a", "/w/b", "/w/c", "/w/d", "/w/e", "/w/f"]
-            .iter()
-            .enumerate()
-        {
-            add_entry(&mut entries, entry("/w", path, i as u64 + 1));
+        for i in 0..=MAX_PER_WORKSPACE {
+            add_entry(&mut entries, entry("/w", &format!("/w/{i}"), i as u64 + 1));
         }
-        assert_eq!(
-            paths(&entries),
-            ["/w/f", "/w/e", "/w/d", "/w/c", "/w/b", "/other/x"]
-        );
+        let paths = paths(&entries);
+        assert_eq!(paths.len(), MAX_PER_WORKSPACE + 1);
+        assert_eq!(paths[0], format!("/w/{MAX_PER_WORKSPACE}"));
+        assert!(!paths.contains(&"/w/0"));
+        assert_eq!(paths.last(), Some(&"/other/x"));
+    }
+
+    #[test]
+    fn missing_files_do_not_push_out_existing_ones() {
+        let dir = tempfile::tempdir().unwrap();
+        let existing = dir.path().join("existing");
+        fs::write(&existing, "").unwrap();
+        let existing = existing.to_str().unwrap();
+
+        let mut entries = Vec::new();
+        add_entry(&mut entries, entry("/w", existing, 0));
+        for i in 0..=MAX_PER_WORKSPACE {
+            add_entry(&mut entries, entry("/w", &format!("/w/{i}"), i as u64 + 1));
+        }
+        let paths = paths(&entries);
+        assert_eq!(paths.len(), MAX_PER_WORKSPACE + 1);
+        assert!(paths.contains(&existing));
     }
 
     #[test]
