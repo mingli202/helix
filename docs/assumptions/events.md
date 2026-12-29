@@ -137,6 +137,13 @@ Only `EditorView::handle_keymap_event` in `helix-term/src/ui/editor.rs` sends it
 
 **Confirmed by:** test `focus_lost_names_the_document_that_gained_focus`
 
+## Closing the focused view or document sends `DocumentWillHide`, not `DocumentFocusLost`
+`Editor::close` and `Editor::close_document` move the focus to another view or document without `DocumentFocusLost`. A hook that needs the document the user was in must handle both events. To get its cursor use `event.view`, not `tree.focus`, which is already the new view after `DocumentFocusLost`. The document may still have an old selection there.
+
+Close the focused view last if several views are closed. Otherwise the focus moves through the others, and the event is sent for each of them.
+
+**Confirmed by:** tests in `helix-term/tests/history.rs`
+
 ## `DocumentDidOpen` hooks run before the document is in a view
 `Editor::open` sends the event before it shows the document. The focused view still has the previous document, and there is no view at all for the first file at startup. A hook that uses `current!` changes the wrong document, and panics for `hx file`. Use `event.doc` and `tree.try_get`.
 
