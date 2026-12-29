@@ -1,6 +1,7 @@
 use arc_swap::{access::Map, ArcSwap};
 use futures_util::Stream;
 use helix_core::{diagnostic::Severity, pos_at_coords, syntax, Range, Selection};
+use helix_loader::persistent_history::{update_entries, PersistentFileEntry};
 use helix_lsp::{
     lsp::{self, notification::Notification},
     util::lsp_range_to_range,
@@ -34,6 +35,7 @@ use std::{
     io::{stdin, IsTerminal},
     path::Path,
     sync::Arc,
+    time::SystemTime,
 };
 
 #[cfg_attr(windows, allow(unused_imports))]
@@ -1416,7 +1418,36 @@ impl Application {
 
         self.editor.close_language_servers(None).await;
 
+        if let Err(err) = self.write_final_history_entry() {
+            errs.push(err);
+        }
+
         errs
+    }
+
+    fn write_final_history_entry(&self) -> anyhow::Result<()> {
+        let editor = &self.editor;
+        let doc = doc!(editor);
+
+        let Some(path) = doc.path() else {
+            return Ok(());
+        };
+
+        let path = path.to_path_buf();
+        let workspace = helix_loader::find_workspace().0;
+        let last_visited = SystemTime::now();
+
+        let Some(pos) = doc.last_cursor else {
+            return Ok(());
+        };
+
+        update_entries(PersistentFileEntry {
+            path,
+            workspace,
+            last_visited,
+            line: pos.row,
+            column: pos.col,
+        })
     }
 }
 
