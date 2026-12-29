@@ -9,15 +9,16 @@ use std::{
     cmp::Reverse,
     collections::HashMap,
     fs,
-    io::Write,
+    io::{ErrorKind, Write},
     path::{Path, PathBuf},
     time::SystemTime,
 };
 
+use anyhow::anyhow;
 use serde::{Deserialize, Serialize};
 use tempfile::NamedTempFile;
 
-use crate::data_dir;
+use crate::{data_dir, find_workspace};
 
 const MAX_PER_WORKSPACE: usize = 5;
 const MAX_ENTRIES: usize = 500;
@@ -34,6 +35,11 @@ pub struct PersistentFileEntry {
     pub line: usize,
     /// mouse pos col
     pub column: usize,
+}
+
+#[derive(Serialize, Deserialize, Default)]
+struct History {
+    entry: Vec<PersistentFileEntry>,
 }
 
 /// adds a new entry to the entries, dropping the oldest entry if full
@@ -67,16 +73,39 @@ fn persistent_history_path() -> PathBuf {
     data_dir().join("file_history.toml")
 }
 
-pub fn load_entries() -> anyhow::Result<Vec<PersistentFileEntry>> {
+fn read_history<P: AsRef<Path>>(history_path: P) -> anyhow::Result<Vec<PersistentFileEntry>> {
+    let s = match fs::read(history_path) {
+        Ok(s) => s,
+        Err(err) => {
+            if let ErrorKind::NotFound = err.kind() {
+                return Ok(vec![]);
+            }
+            return Err(anyhow!(err));
+        }
+    };
+    let de: History = toml::from_slice(&s)?;
+
+    Ok(de.entry)
+}
+
+fn load_entries() -> anyhow::Result<Vec<PersistentFileEntry>> {
     let history_path = persistent_history_path();
     if let Some(parent) = history_path.parent() {
         fs::create_dir_all(parent)?;
     }
 
-    let s = fs::read(history_path)?;
-    let de: Vec<PersistentFileEntry> = toml::from_slice(&s)?;
+    read_history(history_path)
+}
 
-    Ok(de)
+pub fn load_entries_for_current_workspace() -> anyhow::Result<Vec<PersistentFileEntry>> {
+    let entries = load_entries()?;
+    let workspace = find_workspace().0;
+    let filtered_entries = entries
+        .into_iter()
+        .filter(|e| e.workspace == workspace)
+        .collect();
+
+    Ok(filtered_entries)
 }
 
 fn write_entries<P: AsRef<Path>>(
@@ -84,8 +113,7 @@ fn write_entries<P: AsRef<Path>>(
     parent: &Path,
     new_entry: PersistentFileEntry,
 ) -> anyhow::Result<()> {
-    let s = fs::read(&history_path)?;
-    let mut entries: Vec<PersistentFileEntry> = toml::from_slice(&s)?;
+    let mut entries = read_history(&history_path)?;
 
     add_entry(&mut entries, new_entry);
 
