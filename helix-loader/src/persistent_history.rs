@@ -11,7 +11,7 @@ use std::{
     fs,
     io::Write,
     path::{Path, PathBuf},
-    time::Duration,
+    time::SystemTime,
 };
 
 use serde::{Deserialize, Serialize};
@@ -25,15 +25,15 @@ const MAX_ENTRIES: usize = 500;
 #[derive(Serialize, Deserialize)]
 pub struct PersistentFileEntry {
     /// the actual path of the buffer
-    path: PathBuf,
+    pub path: PathBuf,
     /// the workspace of the path
-    workspace: PathBuf,
+    pub workspace: PathBuf,
     /// last visited time since epoch
-    last_visited: Duration,
+    pub last_visited: SystemTime,
     /// mouse pos line
-    line: usize,
+    pub line: usize,
     /// mouse pos col
-    column: usize,
+    pub column: usize,
 }
 
 /// adds a new entry to the entries, dropping the oldest entry if full

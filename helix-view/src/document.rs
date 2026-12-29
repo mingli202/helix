@@ -12,6 +12,7 @@ use helix_core::encoding::Encoding;
 use helix_core::snippets::{ActiveSnippet, SnippetRenderCtx};
 use helix_core::syntax::config::LanguageServerFeature;
 use helix_core::text_annotations::{InlineAnnotation, Overlay};
+use helix_core::{coords_at_pos, Position};
 use helix_event::TaskController;
 use helix_lsp::util::lsp_pos_to_pos;
 use helix_stdx::faccess::{copy_metadata, readonly};
@@ -237,6 +238,8 @@ pub struct Document {
     // of storing a copy on every doc. Then we can remove the surrounding `Arc` and use the
     // `ArcSwap` directly.
     syn_loader: Arc<ArcSwap<syntax::Loader>>,
+
+    pub last_cursor: Option<Position>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -813,6 +816,7 @@ impl Document {
             previous_diagnostic_ids: HashMap::new(),
             pull_diagnostic_controllers: HashMap::new(),
             document_link_controller: TaskController::new(),
+            last_cursor: None,
         }
     }
 
@@ -1541,7 +1545,10 @@ impl Document {
 
     /// Remove a view's selection and inlay hints from this document.
     pub fn remove_view(&mut self, view_id: ViewId) {
-        self.selections.remove(&view_id);
+        if let Some(selection) = self.selections.remove(&view_id) {
+            let text = self.text.slice(..);
+            self.last_cursor = Some(coords_at_pos(text, selection.primary().cursor(text)))
+        }
         self.view_data.remove(&view_id);
         self.inlay_hints.remove(&view_id);
         self.jump_labels.remove(&view_id);
