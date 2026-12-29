@@ -4,7 +4,7 @@ use crate::{
     document::{
         DocumentOpenError, DocumentSavedEventFuture, DocumentSavedEventResult, Mode, SavePoint,
     },
-    events::{DocumentDidClose, DocumentDidOpen, DocumentFocusLost},
+    events::{DocumentDidClose, DocumentDidOpen, DocumentFocusLost, DocumentWillHide},
     graphics::{CursorKind, Rect},
     handlers::Handlers,
     info::Info,
@@ -433,6 +433,8 @@ pub struct Config {
     /// Whether to enable Kitty Keyboard Protocol
     pub kitty_keyboard_protocol: KittyKeyboardProtocolConfig,
     pub buffer_picker: BufferPickerConfig,
+    /// Whether to open the history picker when Helix is started without a file. Defaults to `true`.
+    pub startup_history_picker: bool,
     /// Workspace-trust configuration.
     pub workspace_trust: WorkspaceTrustConfig,
 }
@@ -1228,6 +1230,7 @@ impl Default for Config {
             rainbow_brackets: false,
             kitty_keyboard_protocol: Default::default(),
             buffer_picker: BufferPickerConfig::default(),
+            startup_history_picker: true,
             workspace_trust: WorkspaceTrustConfig::default(),
         }
     }
@@ -2015,6 +2018,7 @@ impl Editor {
                 dispatch(DocumentFocusLost {
                     editor: self,
                     doc: old_id,
+                    view: view_id,
                 });
                 return;
             }
@@ -2026,7 +2030,10 @@ impl Editor {
                 return;
             }
             Action::HorizontalSplit | Action::VerticalSplit => {
-                let focus_lost = self.tree.try_get(self.tree.focus).map(|view| view.doc);
+                let focus_lost = self
+                    .tree
+                    .try_get(self.tree.focus)
+                    .map(|view| (view.doc, view.id));
                 // copy the current view, unless there is no view yet
                 let view = self
                     .tree
@@ -2051,10 +2058,11 @@ impl Editor {
         };
 
         self._refresh();
-        if let Some(focus_lost) = focust_lost {
+        if let Some((doc, view)) = focust_lost {
             dispatch(DocumentFocusLost {
                 editor: self,
-                doc: focus_lost,
+                doc,
+                view,
             });
         }
     }
@@ -2164,7 +2172,32 @@ impl Editor {
         Ok(id)
     }
 
+    /// Sends `DocumentWillHide` if the view is focused.
+    fn will_hide(&mut self, id: ViewId) {
+        if self.tree.focus != id {
+            return;
+        }
+        if let Some(doc) = self.tree.try_get(id).map(|view| view.doc) {
+            dispatch(DocumentWillHide {
+                editor: self,
+                doc,
+                view: id,
+            });
+        }
+    }
+
+    /// Closes all views. The focused one is closed last, so that focus does not move through the
+    /// other views on the way.
+    pub fn close_all_views(&mut self) {
+        let mut views: Vec<_> = self.tree.views().map(|(view, _)| view.id).collect();
+        views.sort_by_key(|&id| id == self.tree.focus);
+        for id in views {
+            self.close(id);
+        }
+    }
+
     pub fn close(&mut self, id: ViewId) {
+        self.will_hide(id);
         // Remove selections for the closed view on all documents.
         for doc in self.documents_mut() {
             doc.remove_view(id);
@@ -2190,7 +2223,8 @@ impl Editor {
             ReplaceDoc(ViewId, DocumentId),
         }
 
-        let actions: Vec<Action> = self
+        let focus = self.tree.focus;
+        let mut actions: Vec<Action> = self
             .tree
             .views_mut()
             .filter_map(|(view, _focus)| {
@@ -2209,6 +2243,10 @@ impl Editor {
                 }
             })
             .collect();
+        // Like in `close_all_views`, focus must not move to a view that is about to be closed.
+        actions.sort_by_key(|action| match action {
+            Action::Close(view_id) | Action::ReplaceDoc(view_id, _) => *view_id == focus,
+        });
 
         for action in actions {
             match action {
@@ -2216,6 +2254,7 @@ impl Editor {
                     self.close(view_id);
                 }
                 Action::ReplaceDoc(view_id, doc_id) => {
+                    self.will_hide(view_id);
                     self.replace_document_in_view(view_id, doc_id);
                 }
             }
@@ -2316,6 +2355,7 @@ impl Editor {
         dispatch(DocumentFocusLost {
             editor: self,
             doc: focus_lost,
+            view: prev_id,
         });
     }
 
@@ -2643,6 +2683,7 @@ impl Editor {
             dispatch(DocumentFocusLost {
                 editor: self,
                 doc: old_doc_id,
+                view: view_id,
             });
         }
         // NOTE: works only if `view_id` is the focused view. Otherwise the selection goes to the

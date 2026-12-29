@@ -23,7 +23,11 @@ events! {
     SelectionDidChange<'a> { doc: &'a mut Document, view: ViewId }
     DiagnosticsDidChange<'a> { editor: &'a mut Editor, doc: DocumentId }
     // called **after** a document loses focus (but not when its closed)
-    DocumentFocusLost<'a> { editor: &'a mut Editor, doc: DocumentId }
+    // `view` is the view that showed the document. It may show another document by now.
+    DocumentFocusLost<'a> { editor: &'a mut Editor, doc: DocumentId, view: ViewId }
+    // called **before** the focused view or the document in it is closed. Everything is still in
+    // place. Not sent for views and documents that are not focused.
+    DocumentWillHide<'a> { editor: &'a mut Editor, doc: DocumentId, view: ViewId }
 
     LanguageServerInitialized<'a> {
         editor: &'a mut Editor,
