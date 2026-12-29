@@ -456,8 +456,8 @@ async fn focus_lost_names_the_document_that_gained_focus() {
     press(&mut app, "gn").await;
     let new = doc!(app.editor).id();
     assert_ne!(old, new);
-    // BUG: this should be `old`.
-    assert_eq!(*lost.lock().unwrap(), [new]);
+    // NOTE: this buf is fixed in 599e89022970
+    assert_eq!(*lost.lock().unwrap(), [old]);
 
     // Changing the view instead of its document names the right one.
     press(&mut app, ":vsplit<ret>gp").await;

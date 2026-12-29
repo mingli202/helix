@@ -132,7 +132,7 @@ Only `EditorView::handle_keymap_event` in `helix-term/src/ui/editor.rs` sends it
 
 **Confirmed by:** test `clicking_another_split_leaves_insert_mode_without_an_event`
 
-## `DocumentFocusLost` can name the document that gained focus
+## `DocumentFocusLost` can name the document that gained focus (FIXED in 599e89022970)
 **Known bug:** when a view switches to another document (`Action::Replace` in `Editor::switch`), `event.doc` is the document that gained focus. It is sent even if the document did not change. Changing the split sends the right one, so a new hook seems to work when it is tested with splits. No current hook uses `event.doc`.
 
 **Confirmed by:** test `focus_lost_names_the_document_that_gained_focus`

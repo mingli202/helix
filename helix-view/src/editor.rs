@@ -1978,6 +1978,7 @@ impl Editor {
 
                 let (view, doc) = current!(self);
                 let view_id = view.id;
+                let old_id = doc.id;
 
                 // Append any outstanding changes to history in the old document.
                 doc.append_changes_to_history(view);
@@ -2014,7 +2015,7 @@ impl Editor {
                 // other places send the one that lost it. See docs/assumptions/events.md.
                 dispatch(DocumentFocusLost {
                     editor: self,
-                    doc: id,
+                    doc: old_id,
                 });
                 return;
             }
