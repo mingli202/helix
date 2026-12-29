@@ -1,5 +1,6 @@
 pub mod config;
 pub mod grammar;
+pub mod persistent_history;
 pub mod workspace_trust;
 
 use helix_stdx::{env::current_working_dir, path};
