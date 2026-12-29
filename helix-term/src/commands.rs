@@ -3463,18 +3463,37 @@ fn persistent_history_picker(cx: &mut Context) {
         0,
         entries,
         PathStyleConfig::new(&cx.editor.theme),
-        |cx, entry, _action| {
-            let (view, doc) = current!(cx.editor);
+        |cx, entry: &PersistentFileEntry, action| {
+            let already_open = cx.editor.document_id_by_path(&entry.path).is_some();
+
+            if already_open {
+                return;
+            }
+
+            let id = match cx.editor.open(&entry.path, action) {
+                Ok(id) => id,
+                Err(err) => {
+                    cx.editor.set_error(format!(
+                        "failed to open file '{}': {}",
+                        entry.path.display(),
+                        err
+                    ));
+                    return;
+                }
+            };
+
+            let view = view!(cx.editor);
+            let doc = doc_mut!(cx.editor, &id);
+
             let pos = pos_at_coords(
                 doc.text().slice(..),
-                Position {
-                    row: entry.line,
-                    col: entry.column,
-                },
+                Position::new(entry.line, entry.column),
                 true,
             );
             doc.set_selection(view.id, Selection::point(pos));
-            align_view(doc, view, Align::Center);
+            if action.align_view(view, doc.id()) {
+                align_view(doc, view, Align::Center);
+            }
         },
     )
     .with_initial_cursor(initial_cursor)
