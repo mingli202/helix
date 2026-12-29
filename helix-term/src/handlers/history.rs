@@ -2,29 +2,35 @@ use std::time::SystemTime;
 
 use helix_core::coords_at_pos;
 use helix_event::register_hook;
-use helix_loader::persistent_history::{update_entries, PersistentFileEntry};
+use helix_loader::persistent_history::{self, PersistentFileEntry};
 use helix_view::{
-    events::{DocumentDidClose, DocumentFocusLost},
+    events::{DocumentFocusLost, DocumentWillHide},
     handlers::Handlers,
-    Document, ViewId,
+    DocumentId, Editor, ViewId,
 };
 
-/// Creates the history entry of a document that is being left.
-///
-/// The cursor is taken from `view` if the document has a selection there, then from any other
-/// view, then from the last view that was closed. Returns `None` for documents without a path or
-/// that were never in a view.
-pub(crate) fn entry_for(doc: &Document, view: ViewId) -> Option<PersistentFileEntry> {
+/// Whether the history may be used. Integration tests must not touch the history of the user who
+/// runs them, so they have to choose another file first.
+fn is_enabled() -> bool {
+    !cfg!(feature = "integration") || persistent_history::has_custom_history_file()
+}
+
+/// Loads the history of the current workspace, with the most recent entry first.
+pub(crate) fn load() -> anyhow::Result<Vec<PersistentFileEntry>> {
+    if !is_enabled() {
+        return Ok(Vec::new());
+    }
+    persistent_history::load_entries_for_current_workspace()
+}
+
+/// Creates the history entry of a document with the cursor it has in `view`. Returns `None` for
+/// documents without a path.
+fn entry_for(editor: &Editor, doc: DocumentId, view: ViewId) -> Option<PersistentFileEntry> {
+    // An empty scratch buffer is already removed when it loses focus.
+    let doc = editor.document(doc)?;
     let path = doc.path()?.to_path_buf();
-    let selections = doc.selections();
-    let pos = selections
-        .get(&view)
-        .or_else(|| selections.values().next())
-        .map(|selection| {
-            let text = doc.text().slice(..);
-            coords_at_pos(text, selection.primary().cursor(text))
-        })
-        .or(doc.last_cursor)?;
+    let text = doc.text().slice(..);
+    let pos = coords_at_pos(text, doc.selections().get(&view)?.primary().cursor(text));
 
     Some(PersistentFileEntry {
         path,
@@ -36,32 +42,39 @@ pub(crate) fn entry_for(doc: &Document, view: ViewId) -> Option<PersistentFileEn
 }
 
 /// Writes the entry to disk. Blocks while another instance is writing.
-pub(crate) fn record(entry: PersistentFileEntry) {
-    // Integration tests must not write to the history of the user who runs them.
-    if cfg!(feature = "integration") {
+fn record(entry: PersistentFileEntry) {
+    if !is_enabled() {
         return;
     }
-    if let Err(err) = update_entries(entry) {
+    if let Err(err) = persistent_history::update_entries(entry) {
         log::error!("failed to record file history: {err}");
+    }
+}
+
+/// Records the focused document. Does nothing if all views are closed.
+pub(crate) fn record_focused(editor: &Editor) {
+    let entry = editor
+        .tree
+        .try_get(editor.tree.focus)
+        .and_then(|view| entry_for(editor, view.doc, view.id));
+    if let Some(entry) = entry {
+        record(entry);
     }
 }
 
 pub(super) fn register_hooks(_handlers: &Handlers) {
     register_hook!(move |event: &mut DocumentFocusLost<'_>| {
-        let editor = &*event.editor;
-        // An empty scratch buffer is already removed at this point.
-        let entry = editor
-            .document(event.doc)
-            .and_then(|doc| entry_for(doc, editor.tree.focus));
-        if let Some(entry) = entry {
+        if let Some(entry) = entry_for(event.editor, event.doc, event.view) {
             tokio::task::spawn_blocking(move || record(entry));
         }
         Ok(())
     });
 
-    register_hook!(move |event: &mut DocumentDidClose<'_>| {
-        if let Some(entry) = entry_for(&event.doc, event.editor.tree.focus) {
-            tokio::task::spawn_blocking(move || record(entry));
+    register_hook!(move |event: &mut DocumentWillHide<'_>| {
+        // NOTE: not in the background. This may be the last view, and tasks that did not start yet
+        // are dropped when the editor quits.
+        if let Some(entry) = entry_for(event.editor, event.doc, event.view) {
+            record(entry);
         }
         Ok(())
     });
