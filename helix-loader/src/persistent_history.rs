@@ -73,7 +73,7 @@ fn persistent_history_path() -> PathBuf {
     data_dir().join("file_history.toml")
 }
 
-/// reads the history from the given history file path
+/// reads the history from the given history file path with the first being the most recent
 fn read_history<P: AsRef<Path>>(history_path: P) -> anyhow::Result<Vec<PersistentFileEntry>> {
     let s = match fs::read(history_path) {
         Ok(s) => s,
@@ -85,11 +85,13 @@ fn read_history<P: AsRef<Path>>(history_path: P) -> anyhow::Result<Vec<Persisten
         }
     };
     let de: History = toml::from_slice(&s)?;
+    let mut entries = de.entry;
+    entries.sort_unstable_by_key(|entry| Reverse(entry.last_visited));
 
-    Ok(de.entry)
+    Ok(entries)
 }
 
-/// returns all history entries
+/// returns all history entries sorted with the first being the most rencent
 fn load_entries() -> anyhow::Result<Vec<PersistentFileEntry>> {
     let history_path = persistent_history_path();
     if let Some(parent) = history_path.parent() {
@@ -100,6 +102,7 @@ fn load_entries() -> anyhow::Result<Vec<PersistentFileEntry>> {
 }
 
 /// returns the history entries for the current workspace
+/// sorted with the first being the most rencent
 pub fn load_entries_for_current_workspace() -> anyhow::Result<Vec<PersistentFileEntry>> {
     let entries = load_entries()?;
     let workspace = find_workspace().0;
@@ -122,7 +125,7 @@ fn write_entries<P: AsRef<Path>>(
 
     add_entry(&mut entries, new_entry);
 
-    let serialized_str = toml::to_string(&entries)?;
+    let serialized_str = toml::to_string(&History { entry: entries })?;
 
     let mut tmp = NamedTempFile::new_in(&parent)?;
     tmp.write_all(serialized_str.as_bytes())?;
