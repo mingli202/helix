@@ -22,7 +22,7 @@ pub mod diagnostics;
 mod document_colors;
 mod document_highlight;
 mod document_links;
-mod history;
+pub(crate) mod history;
 mod prompt;
 mod signature_help;
 mod snippet;

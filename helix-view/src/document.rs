@@ -239,6 +239,8 @@ pub struct Document {
     // `ArcSwap` directly.
     syn_loader: Arc<ArcSwap<syntax::Loader>>,
 
+    /// Cursor position in the view of this document that was closed last. The selection of a view
+    /// is dropped with the view, so this is what is left of it when the editor quits.
     pub last_cursor: Option<Position>,
 }
 
@@ -1547,7 +1549,7 @@ impl Document {
     pub fn remove_view(&mut self, view_id: ViewId) {
         if let Some(selection) = self.selections.remove(&view_id) {
             let text = self.text.slice(..);
-            self.last_cursor = Some(coords_at_pos(text, selection.primary().cursor(text)))
+            self.last_cursor = Some(coords_at_pos(text, selection.primary().cursor(text)));
         }
         self.view_data.remove(&view_id);
         self.inlay_hints.remove(&view_id);

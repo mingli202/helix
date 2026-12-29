@@ -3441,22 +3441,9 @@ fn persistent_history_picker(cx: &mut Context) {
     let columns = [PickerColumn::new(
         "path",
         |entry: &PersistentFileEntry, config: &PathStyleConfig| {
-            config.stylize(Some(&entry.path.as_path()), None)
+            config.stylize(Some(entry.path.as_path()), None)
         },
     )];
-
-    let initial_cursor = if cx
-        .editor
-        .config()
-        .buffer_picker
-        .start_position
-        .is_previous()
-        && !entries.is_empty()
-    {
-        1
-    } else {
-        0
-    };
 
     let picker = Picker::new(
         columns,
@@ -3464,11 +3451,8 @@ fn persistent_history_picker(cx: &mut Context) {
         entries,
         PathStyleConfig::new(&cx.editor.theme),
         |cx, entry: &PersistentFileEntry, action| {
+            // An open document has a current cursor, which the saved one must not replace.
             let already_open = cx.editor.document_id_by_path(&entry.path).is_some();
-
-            if already_open {
-                return;
-            }
 
             let id = match cx.editor.open(&entry.path, action) {
                 Ok(id) => id,
@@ -3481,6 +3465,10 @@ fn persistent_history_picker(cx: &mut Context) {
                     return;
                 }
             };
+
+            if already_open {
+                return;
+            }
 
             let view = view!(cx.editor);
             let doc = doc_mut!(cx.editor, &id);
@@ -3496,12 +3484,8 @@ fn persistent_history_picker(cx: &mut Context) {
             }
         },
     )
-    .with_initial_cursor(initial_cursor)
     .with_preview(|_editor, entry| {
-        Some((
-            PathOrId::Path(&entry.path),
-            Some((entry.line, entry.column)),
-        ))
+        Some((PathOrId::Path(&entry.path), Some((entry.line, entry.line))))
     });
     cx.push_layer(Box::new(overlaid(picker)));
 }

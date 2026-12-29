@@ -22,8 +22,6 @@ events! {
     }
     SelectionDidChange<'a> { doc: &'a mut Document, view: ViewId }
     DiagnosticsDidChange<'a> { editor: &'a mut Editor, doc: DocumentId }
-    // BUG: when a view switches to another document, `doc` is the new document, not the one that
-    // lost focus. See docs/assumptions/events.md.
     // called **after** a document loses focus (but not when its closed)
     DocumentFocusLost<'a> { editor: &'a mut Editor, doc: DocumentId }
 

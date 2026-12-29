@@ -123,6 +123,10 @@ impl Args {
             insert_file_with_position(&arg);
         }
 
+        if args.load_last && !args.files.is_empty() {
+            anyhow::bail!("--last cannot be combined with files");
+        }
+
         if line_number != 0 {
             if let Some(first_position) = args
                 .files

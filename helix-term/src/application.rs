@@ -1,7 +1,7 @@
 use arc_swap::{access::Map, ArcSwap};
 use futures_util::Stream;
 use helix_core::{diagnostic::Severity, pos_at_coords, syntax, Position, Range, Selection};
-use helix_loader::persistent_history::{self, update_entries, PersistentFileEntry};
+use helix_loader::persistent_history;
 use helix_lsp::{
     lsp::{self, notification::Notification},
     util::lsp_range_to_range,
@@ -35,7 +35,6 @@ use std::{
     io::{stdin, IsTerminal},
     path::Path,
     sync::Arc,
-    time::SystemTime,
 };
 
 #[cfg_attr(windows, allow(unused_imports))]
@@ -154,7 +153,8 @@ impl Application {
             match persistent_history::load_entries_for_current_workspace() {
                 Ok(entries) => {
                     if let Some(entry) = entries.first() {
-                        let action = Action::Replace;
+                        // There is no view to replace yet.
+                        let action = Action::VerticalSplit;
                         match editor.open(&entry.path, action) {
                             Ok(id) => {
                                 let view = view!(editor);
@@ -183,6 +183,10 @@ impl Application {
                 Err(err) => {
                     editor.set_error(format!("could not load history: {}", err));
                 }
+            }
+            // No history, or the file could not be opened
+            if editor.tree.is_empty() {
+                editor.new_file(Action::VerticalSplit);
             }
         } else if !args.files.is_empty() {
             let mut files_it = args.files.into_iter().peekable();
@@ -1452,36 +1456,23 @@ impl Application {
 
         self.editor.close_language_servers(None).await;
 
-        if let Err(err) = self.write_final_history_entry() {
-            errs.push(err);
-        }
+        self.write_final_history_entry();
 
         errs
     }
 
-    fn write_final_history_entry(&self) -> anyhow::Result<()> {
-        let editor = &self.editor;
-        let doc = doc!(editor);
-
-        let Some(path) = doc.path() else {
-            return Ok(());
-        };
-
-        let path = path.to_path_buf();
-        let workspace = helix_loader::find_workspace().0;
-        let last_visited = SystemTime::now();
-
-        let Some(pos) = doc.last_cursor else {
-            return Ok(());
-        };
-
-        update_entries(PersistentFileEntry {
-            path,
-            workspace,
-            last_visited,
-            line: pos.row,
-            column: pos.col,
-        })
+    /// Records the file that was focused last. The other files are recorded when they lose focus.
+    fn write_final_history_entry(&self) {
+        // NOTE: quitting closes all views first, so `doc!` would panic here.
+        let entry = self
+            .editor
+            .documents()
+            .filter(|doc| doc.path().is_some())
+            .max_by_key(|doc| doc.focused_at)
+            .and_then(|doc| handlers::history::entry_for(doc, self.editor.tree.focus));
+        if let Some(entry) = entry {
+            handlers::history::record(entry);
+        }
     }
 }
 

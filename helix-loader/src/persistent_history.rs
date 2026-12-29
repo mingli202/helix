@@ -31,9 +31,9 @@ pub struct PersistentFileEntry {
     pub workspace: PathBuf,
     /// last visited time since epoch
     pub last_visited: SystemTime,
-    /// mouse pos line
+    /// cursor line, zero indexed
     pub line: usize,
-    /// mouse pos col
+    /// cursor column, zero indexed
     pub column: usize,
 }
 
@@ -91,7 +91,7 @@ fn read_history<P: AsRef<Path>>(history_path: P) -> anyhow::Result<Vec<Persisten
     Ok(entries)
 }
 
-/// returns all history entries sorted with the first being the most rencent
+/// returns all history entries sorted with the first being the most recent
 fn load_entries() -> anyhow::Result<Vec<PersistentFileEntry>> {
     let history_path = persistent_history_path();
     if let Some(parent) = history_path.parent() {
@@ -102,20 +102,20 @@ fn load_entries() -> anyhow::Result<Vec<PersistentFileEntry>> {
 }
 
 /// returns the history entries for the current workspace
-/// sorted with the first being the most rencent
+/// sorted with the first being the most recent. Files that do not exist (anymore) are left out.
 pub fn load_entries_for_current_workspace() -> anyhow::Result<Vec<PersistentFileEntry>> {
     let entries = load_entries()?;
     let workspace = find_workspace().0;
     let filtered_entries = entries
         .into_iter()
-        .filter(|e| e.workspace == workspace)
+        .filter(|e| e.workspace == workspace && e.path.exists())
         .collect();
 
     Ok(filtered_entries)
 }
 
 /// loads the entries, updates it with the new entry, and writes back to the file
-/// msut be called with the lock file held
+/// must be called with the lock file held
 fn write_entries<P: AsRef<Path>>(
     history_path: P,
     parent: &Path,
@@ -127,16 +127,27 @@ fn write_entries<P: AsRef<Path>>(
 
     let serialized_str = toml::to_string(&History { entry: entries })?;
 
-    let mut tmp = NamedTempFile::new_in(&parent)?;
+    let mut tmp = NamedTempFile::new_in(parent)?;
     tmp.write_all(serialized_str.as_bytes())?;
     tmp.persist(history_path)?;
 
     Ok(())
 }
 
+/// Whether the file belongs to git itself, like `COMMIT_EDITMSG`
+fn is_git_file(path: &Path) -> bool {
+    path.components().any(|c| c.as_os_str() == ".git")
+}
+
 /// Reads history file and updates it
 pub fn update_entries(new_entry: PersistentFileEntry) -> anyhow::Result<()> {
-    let history_path = persistent_history_path();
+    if is_git_file(&new_entry.path) {
+        return Ok(());
+    }
+    update_history_file(&persistent_history_path(), new_entry)
+}
+
+fn update_history_file(history_path: &Path, new_entry: PersistentFileEntry) -> anyhow::Result<()> {
     let Some(parent) = history_path.parent() else {
         anyhow::bail!("expected history file to have a parent");
     };
@@ -146,9 +157,80 @@ pub fn update_entries(new_entry: PersistentFileEntry) -> anyhow::Result<()> {
     let lock_file = fs::File::create(lock_file_path)?;
     lock_file.lock()?;
 
-    let res = write_entries(&history_path, parent, new_entry);
+    let res = write_entries(history_path, parent, new_entry);
 
     lock_file.unlock()?;
 
     res
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    fn entry(workspace: &str, path: &str, secs: u64) -> PersistentFileEntry {
+        PersistentFileEntry {
+            path: path.into(),
+            workspace: workspace.into(),
+            last_visited: SystemTime::UNIX_EPOCH + Duration::from_secs(secs),
+            line: secs as usize,
+            column: 0,
+        }
+    }
+
+    fn paths(entries: &[PersistentFileEntry]) -> Vec<&str> {
+        entries.iter().map(|e| e.path.to_str().unwrap()).collect()
+    }
+
+    #[test]
+    fn written_entries_can_be_read_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("data").join("file_history.toml");
+        assert!(read_history(&file).unwrap().is_empty());
+
+        update_history_file(&file, entry("/w", "/w/a", 1)).unwrap();
+        update_history_file(&file, entry("/w", "/w/b", 2)).unwrap();
+        update_history_file(&file, entry("/w", "/w/a", 3)).unwrap();
+
+        let entries = read_history(&file).unwrap();
+        assert_eq!(paths(&entries), ["/w/a", "/w/b"]);
+        assert_eq!(entries[0].line, 3);
+        assert_eq!(
+            entries[0].last_visited,
+            SystemTime::UNIX_EPOCH + Duration::from_secs(3)
+        );
+    }
+
+    #[test]
+    fn oldest_entries_are_dropped_per_workspace() {
+        let mut entries = Vec::new();
+        add_entry(&mut entries, entry("/other", "/other/x", 0));
+        for (i, path) in ["/w/a", "/w/b", "/w/c", "/w/d", "/w/e", "/w/f"]
+            .iter()
+            .enumerate()
+        {
+            add_entry(&mut entries, entry("/w", path, i as u64 + 1));
+        }
+        assert_eq!(
+            paths(&entries),
+            ["/w/f", "/w/e", "/w/d", "/w/c", "/w/b", "/other/x"]
+        );
+    }
+
+    #[test]
+    fn older_visit_does_not_replace_a_newer_one() {
+        let mut entries = Vec::new();
+        add_entry(&mut entries, entry("/w", "/w/a", 5));
+        add_entry(&mut entries, entry("/w", "/w/a", 4));
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].line, 5);
+    }
+
+    #[test]
+    fn git_files_are_recognized() {
+        assert!(is_git_file(Path::new("/w/.git/COMMIT_EDITMSG")));
+        assert!(!is_git_file(Path::new("/w/.github/ci.yml")));
+        assert!(!is_git_file(Path::new("/w/.gitignore")));
+    }
 }

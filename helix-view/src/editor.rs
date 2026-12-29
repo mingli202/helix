@@ -2011,8 +2011,7 @@ impl Editor {
 
                 self.replace_document_in_view(view_id, id);
 
-                // BUG: `id` is the document that gained focus, and may be the same as before. All
-                // other places send the one that lost it. See docs/assumptions/events.md.
+                // NOTE: also sent if `id` is the same document as before.
                 dispatch(DocumentFocusLost {
                     editor: self,
                     doc: old_id,
