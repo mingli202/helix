@@ -6,6 +6,7 @@ pub(crate) mod typed;
 pub use dap::*;
 use futures_util::FutureExt;
 use helix_event::status;
+use helix_loader::persistent_history::{load_entries_for_current_workspace, PersistentFileEntry};
 use helix_stdx::{
     path::{self, find_paths},
     rope::{self, RopeSliceExt},
@@ -66,7 +67,9 @@ use crate::{
     compositor::{self, Component, Compositor},
     filter_picker_entry,
     job::Callback,
-    ui::{self, overlay::overlaid, Picker, PickerColumn, Popup, Prompt, PromptEvent},
+    ui::{
+        self, overlay::overlaid, picker::PathOrId, Picker, PickerColumn, Popup, Prompt, PromptEvent,
+    },
 };
 
 use crate::job::{self, Jobs};
@@ -419,6 +422,7 @@ impl MappableCommand {
         file_explorer_in_current_directory, "Open file explorer at current working directory",
         code_action, "Perform code action",
         buffer_picker, "Open buffer picker",
+        persistent_history_picker, "Open history picker",
         jumplist_picker, "Open jumplist picker",
         symbol_picker, "Open symbol picker",
         syntax_symbol_picker, "Open symbol picker from syntax information",
@@ -3419,6 +3423,69 @@ fn buffer_picker(cx: &mut Context) {
             (cursor_line, cursor_line)
         });
         Some((meta.id.into(), lines))
+    });
+    cx.push_layer(Box::new(overlaid(picker)));
+}
+
+/// a history of last opened buffers that persist across instances
+fn persistent_history_picker(cx: &mut Context) {
+    let entries = match load_entries_for_current_workspace() {
+        Ok(e) => e,
+        Err(e) => {
+            cx.editor
+                .set_error(format!("could not load history: {}", e));
+            return;
+        }
+    };
+
+    let columns = [PickerColumn::new(
+        "path",
+        |entry: &PersistentFileEntry, config: &PathStyleConfig| {
+            config.stylize(Some(entry.path.as_path()), None)
+        },
+    )];
+
+    let picker = Picker::new(
+        columns,
+        0,
+        entries,
+        PathStyleConfig::new(&cx.editor.theme),
+        |cx, entry: &PersistentFileEntry, action| {
+            // An open document has a current cursor, which the saved one must not replace.
+            let already_open = cx.editor.document_id_by_path(&entry.path).is_some();
+
+            let id = match cx.editor.open(&entry.path, action) {
+                Ok(id) => id,
+                Err(err) => {
+                    cx.editor.set_error(format!(
+                        "failed to open file '{}': {}",
+                        entry.path.display(),
+                        err
+                    ));
+                    return;
+                }
+            };
+
+            if already_open {
+                return;
+            }
+
+            let view = view!(cx.editor);
+            let doc = doc_mut!(cx.editor, &id);
+
+            let pos = pos_at_coords(
+                doc.text().slice(..),
+                Position::new(entry.line, entry.column),
+                true,
+            );
+            doc.set_selection(view.id, Selection::point(pos));
+            if action.align_view(view, doc.id()) {
+                align_view(doc, view, Align::Center);
+            }
+        },
+    )
+    .with_preview(|_editor, entry| {
+        Some((PathOrId::Path(&entry.path), Some((entry.line, entry.line))))
     });
     cx.push_layer(Box::new(overlaid(picker)));
 }

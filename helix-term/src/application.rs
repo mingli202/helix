@@ -1,6 +1,7 @@
 use arc_swap::{access::Map, ArcSwap};
 use futures_util::Stream;
-use helix_core::{diagnostic::Severity, pos_at_coords, syntax, Range, Selection};
+use helix_core::{diagnostic::Severity, pos_at_coords, syntax, Position, Range, Selection};
+use helix_loader::persistent_history;
 use helix_lsp::{
     lsp::{self, notification::Notification},
     util::lsp_range_to_range,
@@ -148,6 +149,45 @@ impl Application {
             editor.open(&path, Action::VerticalSplit)?;
             // Unset path to prevent accidentally saving to the original tutor file.
             doc_mut!(editor).set_path(None);
+        } else if args.load_last {
+            match persistent_history::load_entries_for_current_workspace() {
+                Ok(entries) => {
+                    if let Some(entry) = entries.first() {
+                        // There is no view to replace yet.
+                        let action = Action::VerticalSplit;
+                        match editor.open(&entry.path, action) {
+                            Ok(id) => {
+                                let view = view!(editor);
+                                let doc = doc_mut!(editor, &id);
+
+                                let pos = pos_at_coords(
+                                    doc.text().slice(..),
+                                    Position::new(entry.line, entry.column),
+                                    true,
+                                );
+                                doc.set_selection(view.id, Selection::point(pos));
+                                if action.align_view(view, doc.id()) {
+                                    align_view(doc, view, Align::Center);
+                                }
+                            }
+                            Err(err) => {
+                                editor.set_error(format!(
+                                    "failed to open file '{}': {}",
+                                    entry.path.display(),
+                                    err
+                                ));
+                            }
+                        };
+                    }
+                }
+                Err(err) => {
+                    editor.set_error(format!("could not load history: {}", err));
+                }
+            }
+            // No history, or the file could not be opened
+            if editor.tree.is_empty() {
+                editor.new_file(Action::VerticalSplit);
+            }
         } else if !args.files.is_empty() {
             let mut files_it = args.files.into_iter().peekable();
 
@@ -1416,7 +1456,23 @@ impl Application {
 
         self.editor.close_language_servers(None).await;
 
+        self.write_final_history_entry();
+
         errs
+    }
+
+    /// Records the file that was focused last. The other files are recorded when they lose focus.
+    fn write_final_history_entry(&self) {
+        // NOTE: quitting closes all views first, so `doc!` would panic here.
+        let entry = self
+            .editor
+            .documents()
+            .filter(|doc| doc.path().is_some())
+            .max_by_key(|doc| doc.focused_at)
+            .and_then(|doc| handlers::history::entry_for(doc, self.editor.tree.focus));
+        if let Some(entry) = entry {
+            handlers::history::record(entry);
+        }
     }
 }
 

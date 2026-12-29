@@ -17,6 +17,7 @@ export extern hx [
     --help(-h),                                 # Prints help information
     --strict,                                   # Bail on error for commands that can fail
     --tutor,                                    # Loads the tutorial
+    --last,                                     # Opens the last visited file of this workspace
     --health: string@health_categories,         # Checks for potential errors in editor setup
     --grammar(-g): string@grammar_categories,   # Fetches or builds tree-sitter grammars listed in `languages.toml`
     --config(-c): glob,                         # Specifies a file to use for configuration

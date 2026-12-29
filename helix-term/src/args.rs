@@ -20,6 +20,7 @@ pub struct Args {
     pub config_file: Option<PathBuf>,
     pub files: IndexMap<PathBuf, Vec<Position>>,
     pub working_directory: Option<PathBuf>,
+    pub load_last: bool,
 }
 
 impl Args {
@@ -50,6 +51,7 @@ impl Args {
                 "--help" => args.display_help = true,
                 "--strict" => args.strict = true,
                 "--tutor" => args.load_tutor = true,
+                "--last" => args.load_last = true,
                 "--vsplit" => match args.split {
                     Some(_) => anyhow::bail!("can only set a split once of a specific type"),
                     None => args.split = Some(Layout::Vertical),
@@ -119,6 +121,10 @@ impl Args {
         // push the remaining args, if any to the files
         for arg in argv {
             insert_file_with_position(&arg);
+        }
+
+        if args.load_last && !args.files.is_empty() {
+            anyhow::bail!("--last cannot be combined with files");
         }
 
         if line_number != 0 {

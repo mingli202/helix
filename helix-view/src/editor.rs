@@ -1978,6 +1978,7 @@ impl Editor {
 
                 let (view, doc) = current!(self);
                 let view_id = view.id;
+                let old_id = doc.id;
 
                 // Append any outstanding changes to history in the old document.
                 doc.append_changes_to_history(view);
@@ -2010,11 +2011,10 @@ impl Editor {
 
                 self.replace_document_in_view(view_id, id);
 
-                // BUG: `id` is the document that gained focus, and may be the same as before. All
-                // other places send the one that lost it. See docs/assumptions/events.md.
+                // NOTE: also sent if `id` is the same document as before.
                 dispatch(DocumentFocusLost {
                     editor: self,
-                    doc: id,
+                    doc: old_id,
                 });
                 return;
             }

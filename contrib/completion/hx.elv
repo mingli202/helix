@@ -8,7 +8,7 @@ var candidate = { | _stem  _desc |
 }
 
 ### These commands will invalidate further input (i.e. not react to them)
-var skips = [ "--tutor" "--help" "--version" "-V" "--health" ]
+var skips = [ "--tutor" "--last" "--help" "--version" "-V" "--health" ]
 
 ### Grammar commands
 var grammar = [ "--grammar" "-g" ]
@@ -47,6 +47,7 @@ set edit:completion:arg-completer[hx] = {|@args|
   $candidate "--strict" "(Bail on error for commands that can fail)"
   $candidate "--version" "(Prints version information)"
   $candidate "--tutor" "(Loads the tutorial)"
+  $candidate "--last" "(Opens the last visited file of this workspace)"
   $candidate "--health" "(Checks for errors in editor setup)"
   $candidate "--grammar" "(Fetch or build the tree-sitter grammars)"
   $candidate "--vsplit" "(Splits all given files vertically)"
